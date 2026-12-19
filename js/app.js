@@ -30,6 +30,7 @@
     if (raw === 'chapters') return { name: 'chapters' };
     if (raw === 'about') return { name: 'about' };
     if (raw === 'legal') return { name: 'legal' };
+    if (raw === 'admin') return { name: 'admin' };
     const m = raw.match(/^chapter\/(\d+)$/);
     if (m) {
       const id = Math.max(1, Math.min(window.CHAPTERS.length, +m[1]));
@@ -42,6 +43,7 @@
     if (r.name === 'chapters') return { key: 'chapters', ambient: 'chapters', scene: 'chapters', nav: 'chapters' };
     if (r.name === 'about') return { key: 'about', ambient: 'about', scene: 'about', nav: 'about' };
     if (r.name === 'legal') return { key: 'legal', ambient: 'legal', scene: 'none', nav: '' };
+    if (r.name === 'admin') return { key: 'admin', ambient: 'legal', scene: 'none', nav: '' };
     if (r.name === 'chapter') {
       const ch = window.CHAPTERS.find((c) => c.id === r.id) || window.CHAPTERS[0];
       return { key: 'chapter:' + ch.id, ambient: ch.amb, scene: 'chapter:' + ch.id, nav: 'chapters', id: ch.id };
@@ -422,11 +424,16 @@
           '<p>Персонаж Пончик, иллюстрации и анимации — часть мира «ФотоМании».</p>' +
           '<p>Звуки природы, лай и фоновая мелодия звучат прямо в браузере (Web Audio API). В сюрпризе на главной звучит песня «Пончик». Шрифт Libre Franklin распространяется по лицензии SIL Open Font License.</p>' +
           '<p>Если вы считаете, что какой-то материал нарушает ваши права, — напишите нам, и он будет заменён или удалён.</p>' +
-          '<button class="btn-pill btn-pill--accent" id="legalBack" type="button">понятно</button>' +
+          '<div class="legal-actions">' +
+            '<button class="btn-pill btn-pill--accent" id="legalBack" type="button">понятно</button>' +
+            '<button class="btn-pill btn-pill--ghost legal-admin-btn" id="legalAdmin" type="button">для создателя</button>' +
+          '</div>' +
         '</div>' +
       '</div>';
     const b = $('#legalBack');
     if (b) b.addEventListener('click', () => { Sound.play('click'); location.hash = '#/'; });
+    const adm = $('#legalAdmin');
+    if (adm) adm.addEventListener('click', () => { Sound.play('click'); if (window.Admin) window.Admin.openLogin(); });
   }
 
   // ---------- ГЛАВА ----------
@@ -555,6 +562,7 @@
       else if (r.name === 'chapters') renderChapters();
       else if (r.name === 'about') renderAbout();
       else if (r.name === 'legal') renderLegal();
+      else if (r.name === 'admin') { if (window.Admin) window.Admin.render(pageEl); }
       else if (r.name === 'chapter') renderChapter(r.id);
 
       pageEl.classList.remove('is-leaving');
