@@ -1,4 +1,4 @@
-// «ФотоМания» — счётчик посещений и админ-панель со статистикой.
+﻿// «ФотоМания» — счётчик посещений и админ-панель со статистикой.
 // Сайт статический (GitHub Pages), поэтому данные хранятся на бесплатном внешнем сервисе
 // abacus.jasoncameron.dev (обычные счётчики + числовые «профили» гостей).
 //
@@ -12,13 +12,17 @@
 
   const API = 'https://abacus.jasoncameron.dev';
   const NS = 'fotomania-ponchik-7f3a';
+  // Профили гостей и их имена живут в отдельном пространстве имён: так нумерацию гостей
+  // можно начать заново, не трогая общие счётчики посещений (visits, day-*).
+  const NS_GUESTS = 'fotomania-ponchik-7f3a-g3';
   const TOTAL_KEY = 'visits';
   const DAY_PREFIX = 'day-';
   const REG_KEY = 'reg';
-  const USER_PREFIX = 'u-';
+  const USER_PREFIX = 'guest-';
   const LOCAL_KEY = 'fotomania_visits_v1';
-  const VISITOR_KEY = 'fotomania_visitor_v1';
-  const VISITORS_CACHE_KEY = 'fotomania_visitors_cache_v1';
+  const VISITOR_KEY = 'fotomania_visitor_v2';
+  const VISITORS_CACHE_KEY = 'fotomania_visitors_cache_v2';
+  const OLD_VISITOR_KEYS = ['fotomania_visitor_v1', 'fotomania_visitors_cache_v1', 'fotomania_admin_name_tokens_v1', 'fotomania_admin_name_local_v1'];
   const AUTH_KEY = 'fotomania_admin_ok';
   // Пароль для входа в админ-панель хранится только в виде хеша (SHA-256 + запасной FNV-1a
   // для окружений без crypto.subtle, например при открытии файла с диска).
@@ -160,8 +164,8 @@
   // Имя длиннее 7 символов занимает второй/третий счётчик: nm-N-2, nm-N-3.
   const NAME_ALPHABET = ' абвгдеёжзийклмнопрстуфхцчшщъыьэюяabcdefghijklmnopqrstuvwxyz0123456789-._\'';
   const NAME_MAX = 15, NAME_CHUNK = 7;
-  const NAME_TOKENS_KEY = 'fotomania_admin_name_tokens_v1';
-  const NAME_LOCAL_KEY = 'fotomania_admin_name_local_v1';
+  const NAME_TOKENS_KEY = 'fotomania_admin_name_tokens_v2';
+  const NAME_LOCAL_KEY = 'fotomania_admin_name_local_v2';
 
   function normalizeName(raw) {
     const s = String(raw == null ? '' : raw).toLowerCase().replace(/\s+/g, ' ').trim();
@@ -219,8 +223,8 @@
   // (и трекинг, и админ-панель) отмечаются в общем окне, а панель читает с запасом.
   const stamps = [];
   const RATE_WINDOW = 10500, RATE_LIMIT = 24;
-  async function request(method, action, key, query, opts) {
-    const url = API + '/' + action + '/' + encodeURIComponent(NS) + '/' + encodeURIComponent(key) + (query ? '?' + query : '');
+  async function request(ns, method, action, key, query, opts) {
+    const url = API + '/' + action + '/' + encodeURIComponent(ns) + '/' + encodeURIComponent(key) + (query ? '?' + query : '');
     const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
     const timer = ctrl ? setTimeout(() => ctrl.abort(), 8000) : null;
     stamps.push(Date.now());
@@ -237,21 +241,21 @@
       if (timer) clearTimeout(timer);
     }
   }
-  const apiGet = (action, key) => request('GET', action, key);
-  const apiPost = (action, key, query) => request('POST', action, key, query, { keepalive: true });
+  const apiGet = (action, key, ns) => request(ns || NS, 'GET', action, key);
+  const apiPost = (action, key, query, ns) => request(ns || NS, 'POST', action, key, query, { keepalive: true });
 
   function pruneStamps() {
     const now = Date.now();
     while (stamps.length && now - stamps[0] > RATE_WINDOW) stamps.shift();
   }
-  async function pacedGet(action, key) {
+  async function pacedGet(action, key, ns) {
     for (let attempt = 0; attempt < 6; attempt++) {
       for (;;) {
         pruneStamps();
         if (stamps.length < RATE_LIMIT) break;
         await sleep(RATE_WINDOW - (Date.now() - stamps[0]) + 150);
       }
-      const r = await apiGet(action, key);
+      const r = await apiGet(action, key, ns);
       if (r && r.status === 429) { await sleep(4000); continue; } // слишком часто — подождём и повторим
       if (r && r.status >= 500) { await sleep(1200); continue; }
       return r;
@@ -272,7 +276,7 @@
   }
 
   let visitor = readJson(VISITOR_KEY, null);
-  let lastSentAt = 0, syncChain = Promise.resolve(), syncQueued = false;
+  let lastSentAt = 0, syncChain = Promise.resolve(), syncRunning = false, syncDirty = false;
 
   function touchPage() {
     const bit = pageBitFromHash();
@@ -282,6 +286,7 @@
   function initVisitor() {
     const now = new Date();
     const today = dayIdx(now);
+    try { OLD_VISITOR_KEYS.forEach((k) => localStorage.removeItem(k)); } catch (e) {}
     if (!visitor || typeof visitor !== 'object') {
       visitor = {
         id: 0, token: '', visits: 0, pages: 0,
@@ -302,36 +307,101 @@
     writeJson(VISITOR_KEY, visitor);
   }
 
+  function saveVisitor() { writeJson(VISITOR_KEY, visitor); }
+
+  // Обновляет профиль на сервере. Главное правило: новый номер гостя выдаётся только
+  // если его ещё нет (или сервис прямо сказал, что ключ/токен больше не действует).
+  // При временной ошибке (сеть, лимит запросов, сбой сервиса) гость остаётся тем же.
   async function pushProfile() {
     // не чаще одного запроса в 1.2 с; всегда отправляем актуальное состояние
     const wait = lastSentAt + 1200 - Date.now();
     if (wait > 0) await sleep(wait);
-    const packed = encodeProfile(visitor);
-    if (visitor.id && visitor.token) {
-      try {
-        const r = await apiPost('set', USER_PREFIX + visitor.id, 'value=' + packed + '&token=' + encodeURIComponent(visitor.token));
-        lastSentAt = Date.now();
-        if (r && typeof r.value === 'number') return;
-        // ключ истёк или токен не подошёл — зарегистрируемся заново
-      } catch (e) { return; /* нет сети — отправим при следующем действии */ }
+    // другая вкладка этого же браузера могла уже зарегистрировать гостя — подхватываем
+    const stored = readJson(VISITOR_KEY, null);
+    if (stored && stored.id && stored.token) {
+      visitor.id = stored.id;
+      visitor.token = stored.token;
+      if (typeof stored.firstDay === 'number' && stored.firstDay < visitor.firstDay) visitor.firstDay = stored.firstDay;
+    } else if (stored && stored.pendingN && !visitor.id && !visitor.pendingN) {
+      visitor.pendingN = stored.pendingN;
     }
-    try {
-      const reg = await apiGet('hit', REG_KEY);
-      const n = reg && Number(reg.value);
-      if (!n) return;
-      const created = await apiPost('create', USER_PREFIX + n, 'initializer=' + packed);
-      lastSentAt = Date.now();
-      if (created && created.admin_key) {
-        visitor.id = n;
-        visitor.token = created.admin_key;
-        writeJson(VISITOR_KEY, visitor);
+    const packed = encodeProfile(visitor);
+
+    if (visitor.id && visitor.token) {
+      let needNew = false;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        let r;
+        try {
+          r = await apiPost('set', USER_PREFIX + visitor.id, 'value=' + packed + '&token=' + encodeURIComponent(visitor.token), NS_GUESTS);
+        } catch (e) { return; /* нет сети — повторим при следующем действии */ }
+        lastSentAt = Date.now();
+        if (r && typeof r.value === 'number') { saveVisitor(); return; }
+        const st = r && r.status;
+        if (st === 429) { await sleep(3000); continue; }              // лимит запросов — подождём
+        if (st >= 500 || !r) { await sleep(1200); continue; }         // временный сбой сервиса — повторим
+        // Сервис прямо отказал: ключ истёк/не найден или токен не подошёл — регистрируемся заново.
+        if (st === 400 || st === 401 || st === 409) needNew = true;
+        break;
       }
-    } catch (e) { /* нет сети — попробуем позже */ }
+      if (!needNew) return; // остаёмся тем же гостем, повторим позже
+      visitor.id = 0;
+      visitor.token = '';
+      saveVisitor();
+    }
+
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        // если в прошлый раз номер уже был получен, но создать гостя не успели — используем его
+        let n = Number(visitor.pendingN) || 0;
+        if (!n) {
+          const reg = await apiGet('hit', REG_KEY, NS_GUESTS);
+          if (reg && reg.status === 429) { await sleep(3000); continue; }
+          if (reg && reg.status >= 500) { await sleep(1200); continue; }
+          n = reg && Number(reg.value);
+          if (!n) return;
+          // ещё раз проверяем: вдруг соседняя вкладка успела зарегистрироваться, пока мы ждали ответ
+          const again = readJson(VISITOR_KEY, null);
+          if (again && again.id && again.token) {
+            visitor.id = again.id;
+            visitor.token = again.token;
+            delete visitor.pendingN;
+            saveVisitor();
+            return pushProfile();
+          }
+          visitor.pendingN = n;
+          saveVisitor();
+        }
+        const created = await apiPost('create', USER_PREFIX + n, 'initializer=' + packed, NS_GUESTS);
+        lastSentAt = Date.now();
+        if (created && created.admin_key) {
+          visitor.id = n;
+          visitor.token = created.admin_key;
+          delete visitor.pendingN;
+          saveVisitor();
+          return;
+        }
+        const st = created && created.status;
+        if (st === 409) {
+          // номер уже занят (например, остался от прерванной регистрации) — берём следующий
+          delete visitor.pendingN;
+          saveVisitor();
+          continue;
+        }
+        if (st === 429) { await sleep(3000); continue; }
+        if (st >= 500 || !created) { await sleep(1200); continue; }
+        return; // другая ошибка сервиса
+      } catch (e) { return; /* нет сети — повторим позже с тем же pendingN */ }
+    }
   }
   function syncProfile() {
-    if (syncQueued) return syncChain;
-    syncQueued = true;
-    syncChain = syncChain.then(() => { syncQueued = false; return pushProfile().catch(() => {}); });
+    syncDirty = true;
+    if (syncRunning) return syncChain;
+    syncRunning = true;
+    syncChain = syncChain.then(async () => {
+      try {
+        while (syncDirty) { syncDirty = false; await pushProfile().catch(() => {}); }
+      } finally { syncRunning = false; }
+    });
     return syncChain;
   }
 
@@ -360,7 +430,7 @@
     syncProfile();
     window.addEventListener('hashchange', () => {
       touchPage();
-      writeJson(VISITOR_KEY, visitor);
+      saveVisitor();
       syncProfile();
     });
     document.addEventListener('visibilitychange', () => {
@@ -371,7 +441,7 @@
     setInterval(() => {
       if (document.hidden) return;
       const t = dayIdx(new Date());
-      if (t !== visitor.lastDay) { visitor.lastDay = t; touchPage(); writeJson(VISITOR_KEY, visitor); syncProfile(); }
+      if (t !== visitor.lastDay) { visitor.lastDay = t; touchPage(); saveVisitor(); syncProfile(); }
     }, 600000);
   }
 
@@ -394,7 +464,7 @@
     const local = readJson(LOCAL_KEY, {});
     const cached = local.remote || {};
     try {
-      const res = await Promise.all([pacedGet('get', TOTAL_KEY), pacedGet('get', REG_KEY)].concat(keys.map((k) => pacedGet('get', DAY_PREFIX + k))));
+      const res = await Promise.all([pacedGet('get', TOTAL_KEY), pacedGet('get', REG_KEY, NS_GUESTS)].concat(keys.map((k) => pacedGet('get', DAY_PREFIX + k))));
       if (res.some((r) => r && r.error)) throw new Error('stats unavailable');
       const val = (r) => (r && typeof r.value === 'number' ? r.value : 0);
       const fresh = { total: val(res[0]), reg: val(res[1]), days: Object.assign({}, cached.days || {}), synced: Date.now() };
@@ -410,16 +480,16 @@
   function readVisitorsCache() { return readJson(VISITORS_CACHE_KEY, null); }
 
   async function fetchGuestName(n) {
-    const r1 = await pacedGet('get', nameKey(n, 1));
+    const r1 = await pacedGet('get', nameKey(n, 1), NS_GUESTS);
     const v1 = r1 && typeof r1.value === 'number' ? r1.value : 0;
     const vals = [v1, 0, 0];
     const len = v1 ? v1 % 16 : 0;
     if (len > NAME_CHUNK) {
-      const r2 = await pacedGet('get', nameKey(n, 2));
+      const r2 = await pacedGet('get', nameKey(n, 2), NS_GUESTS);
       vals[1] = r2 && typeof r2.value === 'number' ? r2.value : 0;
     }
     if (len > NAME_CHUNK * 2) {
-      const r3 = await pacedGet('get', nameKey(n, 3));
+      const r3 = await pacedGet('get', nameKey(n, 3), NS_GUESTS);
       vals[2] = r3 && typeof r3.value === 'number' ? r3.value : 0;
     }
     return { name: decodeNameValues(vals[0], vals[1], vals[2]), raw: vals };
@@ -443,12 +513,12 @@
       let ok = false, conflict = false;
       const token = readNameTokens()[k];
       if (token) {
-        const r = await apiPost('set', k, 'value=' + want + '&token=' + encodeURIComponent(token));
+        const r = await apiPost('set', k, 'value=' + want + '&token=' + encodeURIComponent(token), NS_GUESTS);
         if (r && typeof r.value === 'number') ok = true;
         else conflict = true;
       }
       if (!ok && !remote[i] && want) {
-        const created = await apiPost('create', k, 'initializer=' + want);
+        const created = await apiPost('create', k, 'initializer=' + want, NS_GUESTS);
         if (created && created.admin_key) { saveNameToken(k, created.admin_key); ok = true; }
         else conflict = true;
       }
@@ -468,7 +538,7 @@
     const localNames = readLocalNames();
     try {
       for (let n = 1; n <= cap; n++) {
-        const r = await pacedGet('get', USER_PREFIX + n);
+        const r = await pacedGet('get', USER_PREFIX + n, NS_GUESTS);
         if (r && typeof r.value === 'number' && r.value > 0) {
           const p = decodeProfile(r.value);
           p.n = n;
@@ -671,7 +741,7 @@
   function visitorCardHtml(v, today, selfId) {
     const badges = [];
     if (v.n === selfId) badges.push('<span class="v-badge v-badge--self">это вы</span>');
-    if (v.firstDay === today) badges.push('<span class="v-badge v-badge--new">новый</span>');
+    if (v.firstDay === today && v.visits <= 1) badges.push('<span class="v-badge v-badge--new">новый</span>');
     else if (v.lastDay === today) badges.push('<span class="v-badge v-badge--today">заходил сегодня</span>');
     else if (v.lastDay === today - 1) badges.push('<span class="v-badge">заходил вчера</span>');
     if (v.localName) badges.push('<span class="v-badge v-badge--local" title="Имя задано на другом устройстве — это изменение видно только в этом браузере">имя локально</span>');
