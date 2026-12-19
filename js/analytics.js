@@ -756,7 +756,8 @@
       : '<span class="visitor__name">Гость №' + v.n + '</span>';
     const renameBtn = editOpen ? '' :
       '<button class="visitor__rename" type="button" data-rename="' + v.n + '" title="' + (hasName ? 'Переименовать' : 'Дать имя') + '" aria-label="' + (hasName ? 'Переименовать гостя №' : 'Дать имя гостю №') + v.n + '">' +
-        '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17v3ZM14.5 7.5l2 2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
+        '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17v3ZM14.5 7.5l2 2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
+        '<span>' + (hasName ? 'переименовать' : 'назвать') + '</span>' +
       '</button>';
     return (
       '<article class="visitor">' +
@@ -814,7 +815,7 @@
           '<section class="admin-chart-box visitors-box">' +
             '<div class="admin-chart-head"><h2>кто заходил</h2><span class="admin-chart-sum" id="visitorsSum"></span></div>' +
             '<div id="visitorsList"><div class="chart chart--loading">загружаем гостей…</div></div>' +
-            '<p class="visitors-note">Гости различаются по анонимному номеру, который сайт выдаёт браузеру. Сайт не просит никаких разрешений и не собирает личные данные — только то, что браузер сам сообщает о себе: устройство, браузер, язык, часовой пояс и открытые страницы. Один браузер — один гость: телефон и компьютер считаются разными гостями.</p>' +
+            '<p class="visitors-note">Чтобы дать гостю имя, нажмите «назвать» на его карточке — имя сохранится и будет показываться вместо номера. Гости различаются по анонимному номеру, который сайт выдаёт браузеру. Сайт не просит никаких разрешений и не собирает личные данные — только то, что браузер сам сообщает о себе: устройство, браузер, язык, часовой пояс и открытые страницы. Один браузер — один гость: телефон и компьютер считаются разными гостями.</p>' +
           '</section>' +
           '<div class="admin-foot">' +
             '<span class="admin-note" id="adminNote">загружаем статистику…</span>' +
