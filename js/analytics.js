@@ -14,15 +14,19 @@
   const NS = 'fotomania-ponchik-7f3a';
   // Профили гостей и их имена живут в отдельном пространстве имён: так нумерацию гостей
   // можно начать заново, не трогая общие счётчики посещений (visits, day-*).
-  const NS_GUESTS = 'fotomania-ponchik-7f3a-g3';
+  const NS_GUESTS = 'fotomania-ponchik-7f3a-g5';
   const TOTAL_KEY = 'visits';
   const DAY_PREFIX = 'day-';
   const REG_KEY = 'reg';
   const USER_PREFIX = 'guest-';
+  const DEV_PREFIX = 'dev-';
   const LOCAL_KEY = 'fotomania_visits_v1';
-  const VISITOR_KEY = 'fotomania_visitor_v2';
-  const VISITORS_CACHE_KEY = 'fotomania_visitors_cache_v2';
-  const OLD_VISITOR_KEYS = ['fotomania_visitor_v1', 'fotomania_visitors_cache_v1', 'fotomania_admin_name_tokens_v1', 'fotomania_admin_name_local_v1'];
+  const VISITOR_KEY = 'fotomania_visitor_v3';
+  const VISITORS_CACHE_KEY = 'fotomania_visitors_cache_v3';
+  const OLD_VISITOR_KEYS = [
+    'fotomania_visitor_v1', 'fotomania_visitors_cache_v1', 'fotomania_admin_name_tokens_v1', 'fotomania_admin_name_local_v1',
+    'fotomania_visitor_v2', 'fotomania_visitors_cache_v2', 'fotomania_admin_name_tokens_v2', 'fotomania_admin_name_local_v2',
+  ];
   const AUTH_KEY = 'fotomania_admin_ok';
   // Пароль для входа в админ-панель хранится только в виде хеша (SHA-256 + запасной FNV-1a
   // для окружений без crypto.subtle, например при открытии файла с диска).
@@ -126,6 +130,25 @@
     return 13;                                 // Америка и остальные
   }
 
+  // ---------- ИДЕНТИФИКАТОР УСТРОЙСТВА ----------
+  // Считается из того, что браузер и так сообщает о себе. Нужен только как «якорь»:
+  // если localStorage очистится, сайт по этому идентификатору найдёт прежний номер гостя
+  // и не заведёт новый. Одинаковые браузер+экран+язык+часовой пояс дают один и тот же код,
+  // поэтому две вкладки одного браузера никогда не считаются разными гостями.
+  function deviceId() {
+    let tzName = '';
+    try { tzName = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
+    const parts = [
+      navigator.userAgent || '', navigator.platform || '', navigator.language || '',
+      (window.screen ? screen.width + 'x' + screen.height + 'x' + (screen.colorDepth || 0) : ''),
+      String(navigator.hardwareConcurrency || 0), String(navigator.maxTouchPoints || 0), tzName,
+    ].join('|');
+    let h1 = 2166136261, h2 = 5381;
+    for (let i = 0; i < parts.length; i++) { h1 ^= parts.charCodeAt(i); h1 = Math.imul(h1, 16777619) >>> 0; }
+    for (let i = parts.length - 1; i >= 0; i--) { h2 = (Math.imul(h2, 33) + parts.charCodeAt(i)) >>> 0; }
+    return (h1.toString(36) + h2.toString(36)).slice(0, 12);
+  }
+
   // ---------- УПАКОВКА ПРОФИЛЯ В ОДНО ЧИСЛО (53 БИТА) ----------
   // visits 9 · pages 9 · browser 3 · os 3 · device 2 · lang 3 · tz 4 · firstDay 10 · lastDay 10 = 53
   function encodeProfile(p) {
@@ -164,8 +187,8 @@
   // Имя длиннее 7 символов занимает второй/третий счётчик: nm-N-2, nm-N-3.
   const NAME_ALPHABET = ' абвгдеёжзийклмнопрстуфхцчшщъыьэюяabcdefghijklmnopqrstuvwxyz0123456789-._\'';
   const NAME_MAX = 15, NAME_CHUNK = 7;
-  const NAME_TOKENS_KEY = 'fotomania_admin_name_tokens_v2';
-  const NAME_LOCAL_KEY = 'fotomania_admin_name_local_v2';
+  const NAME_TOKENS_KEY = 'fotomania_admin_name_tokens_v3';
+  const NAME_LOCAL_KEY = 'fotomania_admin_name_local_v3';
 
   function normalizeName(raw) {
     const s = String(raw == null ? '' : raw).toLowerCase().replace(/\s+/g, ' ').trim();
@@ -217,6 +240,26 @@
     try { const v = JSON.parse(localStorage.getItem(key)); return v == null ? fallback : v; } catch (e) { return fallback; }
   }
   function writeJson(key, data) { try { localStorage.setItem(key, JSON.stringify(data)); } catch (e) {} }
+  // запасная копия идентификатора устройства в cookie — переживёт очистку localStorage
+  function readDidCookie() {
+    try { const m = String(document.cookie || '').match(/(?:^|;\s*)fm_did=([a-z0-9]+)/i); return m ? m[1] : ''; } catch (e) { return ''; }
+  }
+  function writeDidCookie(did) {
+    try { document.cookie = 'fm_did=' + encodeURIComponent(did) + '; path=/; max-age=31536000; SameSite=Lax'; } catch (e) {}
+  }
+  // запасная копия «номер гостя + токен» в cookie — чтобы не потерять возможность
+  // обновлять профиль, если браузер очистит только localStorage
+  function readVisitorCookie() {
+    try {
+      const m = String(document.cookie || '').match(/(?:^|;\s*)fm_v=(\d+)\.([0-9a-f-]+)/i);
+      return m ? { id: Number(m[1]), token: m[2] } : null;
+    } catch (e) { return null; }
+  }
+  function writeVisitorCookie(v) {
+    try {
+      if (v && v.id && v.token) document.cookie = 'fm_v=' + v.id + '.' + encodeURIComponent(v.token) + '; path=/; max-age=31536000; SameSite=Lax';
+    } catch (e) {}
+  }
 
   // ---------- ЗАПРОСЫ К СЕРВИСУ ----------
   // Сервис разрешает 30 запросов за 10 секунд с одного IP, поэтому все запросы
@@ -288,11 +331,22 @@
     const today = dayIdx(now);
     try { OLD_VISITOR_KEYS.forEach((k) => localStorage.removeItem(k)); } catch (e) {}
     if (!visitor || typeof visitor !== 'object') {
+      // localStorage пуст (первый заход или браузер его очистил) — пробуем вспомнить
+      // гостя по cookie, чтобы не регистрировать его заново
+      const ck = readVisitorCookie();
       visitor = {
-        id: 0, token: '', visits: 0, pages: 0,
+        id: ck ? ck.id : 0, token: ck ? ck.token : '', did: '', visits: 0, pages: 0,
         browser: detectBrowser(), os: detectOS(), device: detectDevice(),
         lang: detectLang(), tz: detectTz(), firstDay: today, lastDay: today,
       };
+      if (ck) visitor.restored = true;
+    }
+    // идентификатор устройства: из localStorage → из cookie → считаем заново по браузеру
+    if (!visitor.did) visitor.did = readDidCookie() || deviceId();
+    writeDidCookie(visitor.did);
+    if (!visitor.token) {
+      const ck2 = readVisitorCookie();
+      if (ck2 && (!visitor.id || ck2.id === visitor.id)) { visitor.id = ck2.id; visitor.token = ck2.token; if (!visitor.restored) visitor.visits = 0; visitor.restored = true; }
     }
     visitor.visits = Math.min(511, (Number(visitor.visits) || 0) + 1);
     visitor.lastDay = today;
@@ -307,90 +361,161 @@
     writeJson(VISITOR_KEY, visitor);
   }
 
-  function saveVisitor() { writeJson(VISITOR_KEY, visitor); }
+  function saveVisitor() { writeJson(VISITOR_KEY, visitor); writeVisitorCookie(visitor); }
 
-  // Обновляет профиль на сервере. Главное правило: новый номер гостя выдаётся только
-  // если его ещё нет (или сервис прямо сказал, что ключ/токен больше не действует).
-  // При временной ошибке (сеть, лимит запросов, сбой сервиса) гость остаётся тем же.
+  // set профиля по токену: 'ok' — сохранили; 'denied' — сервис прямо отказал (ключ истёк
+  // или токен не подходит); 'retry' — временная беда (сеть, лимит, сбой) — гость остаётся тем же.
+  async function sendSet(id, token, packed) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      let r;
+      try { r = await apiPost('set', USER_PREFIX + id, 'value=' + packed + '&token=' + encodeURIComponent(token), NS_GUESTS); }
+      catch (e) { return 'retry'; }
+      lastSentAt = Date.now();
+      if (r && typeof r.value === 'number') return 'ok';
+      const st = r && r.status;
+      if (st === 429) { await sleep(3000); continue; }
+      if (!r || st >= 500) { await sleep(1200); continue; }
+      if (st === 400 || st === 401 || st === 409) return 'denied';
+      return 'retry';
+    }
+    return 'retry';
+  }
+
+  // Создаёт ключ со значением. 'ok' + token владельца; 'exists' — ключ уже есть; 'retry' — позже.
+  async function createKey(key, value) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      let r;
+      try { r = await apiPost('create', key, 'initializer=' + value, NS_GUESTS); }
+      catch (e) { return { status: 'retry' }; }
+      lastSentAt = Date.now();
+      if (r && r.admin_key) return { status: 'ok', token: r.admin_key };
+      const st = r && r.status;
+      if (st === 429) { await sleep(3000); continue; }
+      if (!r || st >= 500) { await sleep(1200); continue; }
+      if (st === 409) return { status: 'exists' };
+      return { status: 'retry' };
+    }
+    return { status: 'retry' };
+  }
+
+  // Берём номер и статистику с сервера, не занижая уже накопленное локально.
+  // Токен, если он уже есть в localStorage/cookie для этого же номера, не теряем.
+  function adoptProfile(n, serverProfile, token) {
+    let tok = token || '';
+    if (!tok) {
+      const st = readJson(VISITOR_KEY, null);
+      if (st && st.id === n && st.token) tok = st.token;
+    }
+    if (!tok) { const ck = readVisitorCookie(); if (ck && ck.id === n) tok = ck.token; }
+    if (!tok && visitor && visitor.id === n && visitor.token) tok = visitor.token;
+    visitor.id = n;
+    visitor.token = tok;
+    if (serverProfile) {
+      visitor.visits = Math.max(Number(visitor.visits) || 0, serverProfile.visits) || 1;
+      visitor.pages = ((visitor.pages | 0) | serverProfile.pages) & 511;
+      if (typeof serverProfile.firstDay === 'number') visitor.firstDay = Math.min(visitor.firstDay, serverProfile.firstDay);
+      visitor.lastDay = Math.max(visitor.lastDay, serverProfile.lastDay);
+    }
+    delete visitor.restored;
+    saveVisitor();
+  }
+
+  // Обновляет профиль на сервере. Личность гостя привязана к устройству (dev-<did> → номер гостя):
+  //  1) если гостя уже регистрировали — обновляем профиль по токену;
+  //  2) иначе смотрим ключ устройства: если номер уже закреплён — используем его (даже если
+  //     localStorage очистили или ответ сервера потерялся при регистрации — новый гость не появится);
+  //  3) только если устройство совсем новое — берём следующий номер и закрепляем его за устройством.
+  // При любом временном сбое (сеть, лимит запросов, сбой сервиса) гость остаётся тем же.
   async function pushProfile() {
     // не чаще одного запроса в 1.2 с; всегда отправляем актуальное состояние
     const wait = lastSentAt + 1200 - Date.now();
     if (wait > 0) await sleep(wait);
-    // другая вкладка этого же браузера могла уже зарегистрировать гостя — подхватываем
+    // другая вкладка этого же браузера могла уже сохранить данные — подхватываем
     const stored = readJson(VISITOR_KEY, null);
     if (stored && stored.id && stored.token) {
       visitor.id = stored.id;
       visitor.token = stored.token;
+      if (stored.did) visitor.did = stored.did;
       if (typeof stored.firstDay === 'number' && stored.firstDay < visitor.firstDay) visitor.firstDay = stored.firstDay;
-    } else if (stored && stored.pendingN && !visitor.id && !visitor.pendingN) {
-      visitor.pendingN = stored.pendingN;
+    } else if (stored && stored.did && !visitor.did) {
+      visitor.did = stored.did;
+    }
+    if (!visitor.did) visitor.did = deviceId();
+
+    // Если гостя «вспомнили» по cookie после очистки localStorage, сначала дочитываем его
+    // профиль с сервера — чтобы не затереть счётчик заходов меньшим числом.
+    if (visitor.id && visitor.token && visitor.restored) {
+      const cur = await pacedGet('get', USER_PREFIX + visitor.id, NS_GUESTS);
+      if (cur && typeof cur.value === 'number' && cur.value > 0) {
+        const p = decodeProfile(cur.value);
+        visitor.visits = Math.min(511, Math.max(Number(visitor.visits) || 1, p.visits + 1));
+        visitor.pages = ((visitor.pages | 0) | p.pages) & 511;
+        if (typeof p.firstDay === 'number') visitor.firstDay = Math.min(visitor.firstDay, p.firstDay);
+        visitor.lastDay = Math.max(visitor.lastDay, p.lastDay);
+        delete visitor.restored;
+      } else if (cur === null) {
+        visitor.token = ''; // ключ профиля исчез — восстановим через ключ устройства
+        delete visitor.restored;
+      } else {
+        return; // временная ошибка — повторим при следующем действии
+      }
     }
     const packed = encodeProfile(visitor);
 
+    // 1) уже зарегистрирован — просто обновляем по токену
     if (visitor.id && visitor.token) {
-      let needNew = false;
-      for (let attempt = 0; attempt < 3; attempt++) {
-        let r;
-        try {
-          r = await apiPost('set', USER_PREFIX + visitor.id, 'value=' + packed + '&token=' + encodeURIComponent(visitor.token), NS_GUESTS);
-        } catch (e) { return; /* нет сети — повторим при следующем действии */ }
-        lastSentAt = Date.now();
-        if (r && typeof r.value === 'number') { saveVisitor(); return; }
-        const st = r && r.status;
-        if (st === 429) { await sleep(3000); continue; }              // лимит запросов — подождём
-        if (st >= 500 || !r) { await sleep(1200); continue; }         // временный сбой сервиса — повторим
-        // Сервис прямо отказал: ключ истёк/не найден или токен не подошёл — регистрируемся заново.
-        if (st === 400 || st === 401 || st === 409) needNew = true;
-        break;
-      }
-      if (!needNew) return; // остаёмся тем же гостем, повторим позже
-      visitor.id = 0;
-      visitor.token = '';
-      saveVisitor();
+      const res = await sendSet(visitor.id, visitor.token, packed);
+      if (res === 'ok') { delete visitor.restored; saveVisitor(); return; }
+      if (res === 'retry') return;
+      visitor.token = ''; // сервис прямо отказал — восстановим личность по ключу устройства
     }
 
-    for (let attempt = 0; attempt < 5; attempt++) {
-      try {
-        // если в прошлый раз номер уже был получен, но создать гостя не успели — используем его
-        let n = Number(visitor.pendingN) || 0;
-        if (!n) {
-          const reg = await apiGet('hit', REG_KEY, NS_GUESTS);
-          if (reg && reg.status === 429) { await sleep(3000); continue; }
-          if (reg && reg.status >= 500) { await sleep(1200); continue; }
-          n = reg && Number(reg.value);
-          if (!n) return;
-          // ещё раз проверяем: вдруг соседняя вкладка успела зарегистрироваться, пока мы ждали ответ
-          const again = readJson(VISITOR_KEY, null);
-          if (again && again.id && again.token) {
-            visitor.id = again.id;
-            visitor.token = again.token;
-            delete visitor.pendingN;
-            saveVisitor();
-            return pushProfile();
-          }
-          visitor.pendingN = n;
-          saveVisitor();
-        }
-        const created = await apiPost('create', USER_PREFIX + n, 'initializer=' + packed, NS_GUESTS);
-        lastSentAt = Date.now();
-        if (created && created.admin_key) {
-          visitor.id = n;
-          visitor.token = created.admin_key;
-          delete visitor.pendingN;
-          saveVisitor();
-          return;
-        }
-        const st = created && created.status;
-        if (st === 409) {
-          // номер уже занят (например, остался от прерванной регистрации) — берём следующий
-          delete visitor.pendingN;
-          saveVisitor();
-          continue;
-        }
-        if (st === 429) { await sleep(3000); continue; }
-        if (st >= 500 || !created) { await sleep(1200); continue; }
-        return; // другая ошибка сервиса
-      } catch (e) { return; /* нет сети — повторим позже с тем же pendingN */ }
+    // 2) номер гостя, закреплённый за этим устройством
+    const devKey = DEV_PREFIX + visitor.did;
+    const dev = await pacedGet('get', devKey, NS_GUESTS);
+    let n = dev && typeof dev.value === 'number' && dev.value > 0 ? dev.value : 0;
+
+    if (n) {
+      const g = await pacedGet('get', USER_PREFIX + n, NS_GUESTS);
+      if (g && typeof g.value === 'number' && g.value > 0) {
+        adoptProfile(n, decodeProfile(g.value), '');
+        return;
+      }
+      // ключ профиля пропал (например, истёк) — пересоздаём под тем же номером
+      const made = await createKey(USER_PREFIX + n, packed);
+      if (made.status === 'ok') { adoptProfile(n, null, made.token); return; }
+      if (made.status === 'exists') {
+        const g2 = await pacedGet('get', USER_PREFIX + n, NS_GUESTS);
+        if (g2 && typeof g2.value === 'number' && g2.value > 0) adoptProfile(n, decodeProfile(g2.value), '');
+      }
+      return;
+    }
+
+    // 3) новое устройство: берём следующий номер и сначала закрепляем его за устройством.
+    // Если одновременно открыты две вкладки, ключ устройства создаст только одна из них —
+    // вторая получит 'exists' и возьмёт тот же номер, так что лишний гость не появится.
+    const reg = await pacedGet('hit', REG_KEY, NS_GUESTS);
+    const num = reg && Number(reg.value);
+    if (!num) return;
+    const devMade = await createKey(devKey, num);
+    if (devMade.status === 'exists') {
+      const d2 = await pacedGet('get', devKey, NS_GUESTS);
+      const n2 = d2 && typeof d2.value === 'number' ? d2.value : 0;
+      if (n2 > 0) {
+        const g2 = await pacedGet('get', USER_PREFIX + n2, NS_GUESTS);
+        if (g2 && typeof g2.value === 'number' && g2.value > 0) adoptProfile(n2, decodeProfile(g2.value), '');
+      }
+      return;
+    }
+    if (devMade.status !== 'ok') return;
+
+    const made = await createKey(USER_PREFIX + num, packed);
+    if (made.status === 'ok') { adoptProfile(num, null, made.token); return; }
+    if (made.status === 'exists') {
+      const again = readJson(VISITOR_KEY, null);
+      if (again && again.id === num && again.token) { visitor.id = num; visitor.token = again.token; saveVisitor(); return; }
+      const g3 = await pacedGet('get', USER_PREFIX + num, NS_GUESTS);
+      if (g3 && typeof g3.value === 'number' && g3.value > 0) adoptProfile(num, decodeProfile(g3.value), '');
     }
   }
   function syncProfile() {
@@ -495,6 +620,21 @@
     return { name: decodeNameValues(vals[0], vals[1], vals[2]), raw: vals };
   }
 
+  // POST с повтором при временных ошибках (лимит запросов, сбой сервиса, сеть).
+  async function postRetry(action, key, query) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      let r;
+      try { r = await apiPost(action, key, query, NS_GUESTS); } catch (e) { return { status: 'retry', error: 'network' }; }
+      lastSentAt = Date.now();
+      if (r && (typeof r.value === 'number' || r.admin_key)) return r;
+      const st = r && r.status;
+      if (st === 429) { await sleep(3000); continue; }
+      if (!r || st >= 500) { await sleep(1200); continue; }
+      return r || { status: 'retry', error: 'network' };
+    }
+    return { status: 'retry', error: 'failed' };
+  }
+
   // Сохраняет имя гостя. Пока ключ создан этим браузером, у нас есть токен-владелец,
   // и имя можно менять когда угодно. Если имя уже задано с другого устройства (токена нет),
   // сохраняем его локально — оно будет видно только в этом браузере.
@@ -513,12 +653,12 @@
       let ok = false, conflict = false;
       const token = readNameTokens()[k];
       if (token) {
-        const r = await apiPost('set', k, 'value=' + want + '&token=' + encodeURIComponent(token), NS_GUESTS);
+        const r = await postRetry('set', k, 'value=' + want + '&token=' + encodeURIComponent(token));
         if (r && typeof r.value === 'number') ok = true;
         else conflict = true;
       }
       if (!ok && !remote[i] && want) {
-        const created = await apiPost('create', k, 'initializer=' + want, NS_GUESTS);
+        const created = await postRetry('create', k, 'initializer=' + want);
         if (created && created.admin_key) { saveNameToken(k, created.admin_key); ok = true; }
         else conflict = true;
       }
@@ -786,9 +926,8 @@
     const today = typeof res.today === 'number' ? res.today : dayIdx(new Date());
     const selfId = visitor && visitor.id ? visitor.id : 0;
     let html = '';
-    if (res.count > 0 && res.missing && res.missing.length) {
-      html += '<p class="v-warn">Профили гостей №' + res.missing.slice(0, 12).join(', №') + (res.missing.length > 12 ? '…' : '') + ' недоступны (истекли или не успели создаться).</p>';
-    }
+    // Пропуски в нумерации (номер выделен, но гостя не успели создать) — это нормально,
+    // просто не показываем таких гостей в списке.
     if (!res.list.length) {
       html += '<p class="v-empty">' + (res.count > 0 ? 'Профили гостей пока не загрузились.' : 'Пока никто не заходил — статистика появится после первого визита.') + '</p>';
     } else {
@@ -929,7 +1068,15 @@
       if (!alive()) return;
       lastVis = vis;
       if (visEl) renderVisitors();
-      if (sumEl) sumEl.textContent = vis.list.length + ' ' + plural(vis.list.length, GUESTS_FORMS) + (vis.missing && vis.missing.length ? ' · профилей нет: ' + vis.missing.length : '');
+      if (sumEl) sumEl.textContent = vis.list.length + ' ' + plural(vis.list.length, GUESTS_FORMS);
+      // плитка «уникальных гостей» — по реально найденным профилям, а не по счётчику выданных номеров
+      const guestTile = host.querySelector('.stat-tile--guests');
+      if (guestTile) {
+        const gv = guestTile.querySelector('.stat-tile__value');
+        const gh = guestTile.querySelector('.stat-tile__hint');
+        if (gv) gv.textContent = String(vis.list.length);
+        if (gh) gh.textContent = plural(vis.list.length, GUESTS_FORMS);
+      }
       if (noteEl) {
         let note;
         if (stats.online && vis.online) note = 'общий счётчик для всех посетителей · обновлено ' + timeStr(new Date());
@@ -959,5 +1106,6 @@
     normalizeName,
     encodeNameValues,
     decodeNameValues,
+    deviceId,
   };
 })();
