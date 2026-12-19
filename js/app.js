@@ -444,6 +444,17 @@
   }
 
   // ---------- СЮРПРИЗ ----------
+  // Стих-сюрприз: показывается при каждом нечётном нажатии на «сюрприз» (1-м, 3-м, 5-м…),
+  // а между ним — случайные весёлые сюрпризы Пончика.
+  const POEM_SURPRISE = {
+    poem: true,
+    sticker: 'heart.webp',
+    text: 'Ночью при прогулке в тишине\n' +
+      'Я смотрел по сторонам\n' +
+      'Тебя здесь нет, но ты везде —\n' +
+      'Миновением своим заполнила множество улиц',
+    sfx: 'chime', fx: 'chime',
+  };
   const SURPRISES = [
     { sticker: 'sticker-gav-gav.webp', text: 'Пончик выскочил из-за угла: «ГАВ-ГАВ!»', sfx: 'bark2', fx: 'bark2' },
     { sticker: 'sticker-nyam.webp', text: 'Секретный рецепт блинов: много блинов и щепотка лая.', sfx: 'munch', fx: 'munch' },
@@ -452,13 +463,15 @@
     { sticker: 'sticker-ogo.webp', text: 'Ого! Пластинка закрутилась быстрее — танцуем!', sfx: 'fanfare', fx: 'boing' },
     { sticker: 'sticker-ah.webp', text: 'Тише... Кажется, в темноте кто-то сопит.', sfx: 'chime', fx: 'whine' },
   ];
-  let surpriseOpen = false, surpriseTimer = null;
+  let surpriseOpen = false, surpriseTimer = null, surpriseCount = 0;
   function openSurprise() {
     if (surpriseOpen || !surprise) return;
-    const s = pick(SURPRISES);
+    const s = (surpriseCount % 2 === 0) ? POEM_SURPRISE : pick(SURPRISES);
+    surpriseCount++;
     surpriseOpen = true;
     $('#surpriseSticker').src = G + s.sticker;
     $('#surpriseText').textContent = s.text;
+    surprise.classList.toggle('is-poem', !!s.poem);
     const mascot = $('.surprise__mascot', surprise);
     mascot.src = G + (s.fx === 'bark2' ? 'mascot-bark.webp' : 'mascot-happy.webp');
     surprise.hidden = false;
@@ -468,7 +481,7 @@
     surpriseTimer = setTimeout(() => {
       Sound.play(s.sfx);
       Sound.play('boom');
-      if (s.sfx !== 'bark2') setTimeout(() => Sound.play('bark2'), 420);
+      if (!s.poem && s.sfx !== 'bark2') setTimeout(() => Sound.play('bark2'), 420);
     }, 480);
   }
   function closeSurprise() {

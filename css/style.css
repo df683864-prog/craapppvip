@@ -798,6 +798,10 @@ body.is-ready .home__button:active { transform: scale(.96) rotate(0); }
 .surprise__sticker { width: min(31rem, 64vw); margin-top: -3.4rem; transform: rotate(-6deg); animation: surpriseSticker 1.2s ease-in-out infinite alternate; filter: drop-shadow(0 .6rem 0 rgba(0, 0, 0, .3)); }
 @keyframes surpriseSticker { from { transform: rotate(-8deg) translateY(0) scale(1); } to { transform: rotate(3deg) translateY(-10px) scale(1.06); } }
 .surprise__text { margin: 1.6rem auto .8rem; max-width: 46rem; color: var(--cream); font-size: clamp(1.8rem, 3vw, 2.6rem); font-weight: 800; font-style: italic; line-height: 1.25; }
+/* стих-сюрприз: строки сохраняются как в оригинале, сердечко вместо стикера */
+.surprise.is-poem .surprise__text { white-space: pre-line; max-width: 52rem; font-size: clamp(1.6rem, 2.6vw, 2.4rem); font-weight: 700; line-height: 1.45; }
+.surprise.is-poem .surprise__sticker { width: min(9rem, 22vw); margin-top: -1.6rem; animation-duration: 2.4s; }
+.surprise.is-poem .surprise__mascot { width: min(28rem, 56vw); }
 .surprise__hint { color: var(--cream); opacity: .6; font-size: 1.25rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
 
 /* ==========================================================================
