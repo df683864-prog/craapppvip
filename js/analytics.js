@@ -154,6 +154,60 @@
     };
   }
 
+  // ---------- ИМЕНА ГОСТЕЙ ----------
+  // Имя хранится в счётчике abacus как число: 4 младших бита — длина имени,
+  // остальные 49 бит — до 7 символов по 7 бит (алфавит из 74 символов).
+  // Имя длиннее 7 символов занимает второй/третий счётчик: nm-N-2, nm-N-3.
+  const NAME_ALPHABET = ' абвгдеёжзийклмнопрстуфхцчшщъыьэюяabcdefghijklmnopqrstuvwxyz0123456789-._\'';
+  const NAME_MAX = 15, NAME_CHUNK = 7;
+  const NAME_TOKENS_KEY = 'fotomania_admin_name_tokens_v1';
+  const NAME_LOCAL_KEY = 'fotomania_admin_name_local_v1';
+
+  function normalizeName(raw) {
+    const s = String(raw == null ? '' : raw).toLowerCase().replace(/\s+/g, ' ').trim();
+    let out = '';
+    for (const ch of s) {
+      if (NAME_ALPHABET.indexOf(ch) !== -1 && out.length < NAME_MAX) out += ch;
+    }
+    return out.trim();
+  }
+  function nameChunkValue(s) {
+    let v = 0;
+    for (let i = 0; i < s.length; i++) v = v * 128 + (NAME_ALPHABET.indexOf(s[i]) + 1);
+    return v;
+  }
+  function encodeNameValues(name) {
+    const n = String(name || '').slice(0, NAME_MAX);
+    const vals = [0, 0, 0];
+    if (!n.length) return vals;
+    const c1 = n.slice(0, NAME_CHUNK), c2 = n.slice(NAME_CHUNK, NAME_CHUNK * 2), c3 = n.slice(NAME_CHUNK * 2, NAME_MAX);
+    vals[0] = nameChunkValue(c1) * 16 + n.length;
+    if (c2) vals[1] = nameChunkValue(c2);
+    if (c3) vals[2] = nameChunkValue(c3);
+    return vals;
+  }
+  function decodeNameChunk(v) {
+    const codes = [];
+    while (v > 0) { codes.push(v % 128); v = Math.floor(v / 128); }
+    let s = '';
+    for (let i = codes.length - 1; i >= 0; i--) s += NAME_ALPHABET[codes[i] - 1] || '';
+    return s;
+  }
+  function decodeNameValues(v1, v2, v3) {
+    if (!v1) return '';
+    const len = v1 % 16;
+    if (!len) return '';
+    let s = decodeNameChunk(Math.floor(v1 / 16));
+    if (len > NAME_CHUNK) s += decodeNameChunk(v2 || 0);
+    if (len > NAME_CHUNK * 2) s += decodeNameChunk(v3 || 0);
+    return s.slice(0, Math.min(len, NAME_MAX)).trim();
+  }
+  function nameKey(guestNumber, part) { return 'nm-' + guestNumber + (part > 1 ? '-' + part : ''); }
+  function readNameTokens() { return readJson(NAME_TOKENS_KEY, {}); }
+  function saveNameToken(key, token) { const t = readNameTokens(); t[key] = token; writeJson(NAME_TOKENS_KEY, t); }
+  function readLocalNames() { return readJson(NAME_LOCAL_KEY, {}); }
+  function writeLocalNames(m) { writeJson(NAME_LOCAL_KEY, m); }
+
   // ---------- ХРАНИЛИЩЕ БРАУЗЕРА ----------
   function readJson(key, fallback) {
     try { const v = JSON.parse(localStorage.getItem(key)); return v == null ? fallback : v; } catch (e) { return fallback; }
@@ -355,20 +409,78 @@
 
   function readVisitorsCache() { return readJson(VISITORS_CACHE_KEY, null); }
 
+  async function fetchGuestName(n) {
+    const r1 = await pacedGet('get', nameKey(n, 1));
+    const v1 = r1 && typeof r1.value === 'number' ? r1.value : 0;
+    const vals = [v1, 0, 0];
+    const len = v1 ? v1 % 16 : 0;
+    if (len > NAME_CHUNK) {
+      const r2 = await pacedGet('get', nameKey(n, 2));
+      vals[1] = r2 && typeof r2.value === 'number' ? r2.value : 0;
+    }
+    if (len > NAME_CHUNK * 2) {
+      const r3 = await pacedGet('get', nameKey(n, 3));
+      vals[2] = r3 && typeof r3.value === 'number' ? r3.value : 0;
+    }
+    return { name: decodeNameValues(vals[0], vals[1], vals[2]), raw: vals };
+  }
+
+  // Сохраняет имя гостя. Пока ключ создан этим браузером, у нас есть токен-владелец,
+  // и имя можно менять когда угодно. Если имя уже задано с другого устройства (токена нет),
+  // сохраняем его локально — оно будет видно только в этом браузере.
+  async function saveGuestName(v, rawName) {
+    const name = normalizeName(rawName);
+    const vals = encodeNameValues(name);
+    const remote = (v.rawName && v.rawName.length === 3 ? v.rawName : [0, 0, 0]).slice();
+    const localNames = readLocalNames();
+    const gk = String(v.n);
+    let localOnly = false;
+    const parts = name ? Math.ceil(name.length / NAME_CHUNK) : 1;
+    for (let i = 0; i < parts; i++) {
+      const k = nameKey(v.n, i + 1);
+      const want = vals[i];
+      if (remote[i] === want) continue;
+      let ok = false, conflict = false;
+      const token = readNameTokens()[k];
+      if (token) {
+        const r = await apiPost('set', k, 'value=' + want + '&token=' + encodeURIComponent(token));
+        if (r && typeof r.value === 'number') ok = true;
+        else conflict = true;
+      }
+      if (!ok && !remote[i] && want) {
+        const created = await apiPost('create', k, 'initializer=' + want);
+        if (created && created.admin_key) { saveNameToken(k, created.admin_key); ok = true; }
+        else conflict = true;
+      }
+      if (ok) remote[i] = want;
+      else if (conflict || want !== remote[i]) { localOnly = true; break; }
+    }
+    if (localOnly) localNames[gk] = name; else delete localNames[gk];
+    writeLocalNames(localNames);
+    return { name, localOnly, raw: remote };
+  }
+
   async function getVisitors(count, online) {
     const cache = readVisitorsCache();
     if (!online) return cache ? { list: cache.list || [], count: cache.count || 0, at: cache.at, online: false, cached: true, missing: [] } : { list: [], count: 0, online: false, cached: false, missing: [] };
     const cap = Math.min(Math.max(0, count | 0), 400);
     const list = [], missing = [];
+    const localNames = readLocalNames();
     try {
       for (let n = 1; n <= cap; n++) {
         const r = await pacedGet('get', USER_PREFIX + n);
         if (r && typeof r.value === 'number' && r.value > 0) {
           const p = decodeProfile(r.value);
           p.n = n;
+          const nm = await fetchGuestName(n);
+          p.rawName = nm.raw;
+          p.name = nm.name;
+          p.localName = false;
+          if (Object.prototype.hasOwnProperty.call(localNames, String(n))) {
+            p.name = String(localNames[String(n)] || '');
+            p.localName = true;
+          }
           list.push(p);
-        } else if (!r || r.error) {
-          missing.push(n);
         } else {
           missing.push(n);
         }
@@ -541,16 +653,41 @@
     return out.length ? out.join('') : '<span class="v-page v-page--none">страницы не отмечены</span>';
   }
 
+  let editingGuest = 0;
+
+  function nameFormHtml(v) {
+    return (
+      '<form class="name-form" data-name-form="' + v.n + '" novalidate>' +
+        '<input class="name-form__input" type="text" maxlength="' + NAME_MAX + '" value="' + esc(v.name || '') + '" placeholder="например, мама или друг саша" autocomplete="off" spellcheck="false" aria-label="Имя гостя №' + v.n + '">' +
+        '<div class="name-form__actions">' +
+          '<button class="name-form__btn name-form__btn--save" type="submit">сохранить</button>' +
+          '<button class="name-form__btn" type="button" data-name-cancel>отмена</button>' +
+        '</div>' +
+        '<p class="name-form__hint">до 15 символов: буквы, цифры, пробел, дефис. Пустое поле — убрать имя.</p>' +
+      '</form>'
+    );
+  }
+
   function visitorCardHtml(v, today, selfId) {
     const badges = [];
     if (v.n === selfId) badges.push('<span class="v-badge v-badge--self">это вы</span>');
     if (v.firstDay === today) badges.push('<span class="v-badge v-badge--new">новый</span>');
     else if (v.lastDay === today) badges.push('<span class="v-badge v-badge--today">заходил сегодня</span>');
     else if (v.lastDay === today - 1) badges.push('<span class="v-badge">заходил вчера</span>');
+    if (v.localName) badges.push('<span class="v-badge v-badge--local" title="Имя задано на другом устройстве — это изменение видно только в этом браузере">имя локально</span>');
     const firstTxt = v.firstDay === today ? 'сегодня' : dateFull(v.firstDay);
     const lastTxt = relDay(v.lastDay, today);
     const devLabel = DEVICES[v.device] || DEVICES[3];
     const devClass = v.device === 1 ? 'phone' : v.device === 2 ? 'tablet' : 'desktop';
+    const hasName = !!v.name;
+    const editOpen = editingGuest === v.n;
+    const titles = hasName && !editOpen
+      ? '<span class="visitor__name">' + esc(v.name) + '</span><span class="visitor__num">Гость №' + v.n + '</span>'
+      : '<span class="visitor__name">Гость №' + v.n + '</span>';
+    const renameBtn = editOpen ? '' :
+      '<button class="visitor__rename" type="button" data-rename="' + v.n + '" title="' + (hasName ? 'Переименовать' : 'Дать имя') + '" aria-label="' + (hasName ? 'Переименовать гостя №' : 'Дать имя гостю №') + v.n + '">' +
+        '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17v3ZM14.5 7.5l2 2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
+      '</button>';
     return (
       '<article class="visitor">' +
         '<div class="visitor__top">' +
@@ -558,10 +695,12 @@
             '<span class="visitor__avatar visitor__avatar--' + devClass + '" aria-hidden="true">' +
               '<svg viewBox="0 0 24 24" width="20" height="20"><path d="' + (devClass === 'desktop' ? 'M3 5h18v11H3V5Zm5 14h8M12 16v3' : 'M8 3h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm3 14h2') + '" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
             '</span>' +
-            '<span class="visitor__name">Гость №' + v.n + '</span>' +
+            '<span class="visitor__titles">' + titles + '</span>' +
+            renameBtn +
           '</div>' +
           '<span class="visitor__visits" title="Сколько раз заходил">×' + v.visits + '</span>' +
         '</div>' +
+        (editOpen ? nameFormHtml(v) : '') +
         (badges.length ? '<div class="visitor__badges">' + badges.join('') + '</div>' : '') +
         '<div class="visitor__device"><b>' + esc(BROWSERS[v.browser] || BROWSERS[0]) + '</b> · ' + esc(OSES[v.os] || OSES[0]) + ' · ' + esc(devLabel) + '</div>' +
         '<div class="visitor__geo">' + esc(TZ_LABELS[v.tz] || TZ_LABELS[0]) + ' · язык: ' + esc(LANGS[v.lang] || 'другой') + '</div>' +
@@ -643,7 +782,54 @@
     const logout = $('#adminLogout', host);
     if (logout) logout.addEventListener('click', () => { play('click'); setAuthed(false); location.hash = '#/'; });
     const refresh = $('#adminRefresh', host);
+    const visEl = $('#visitorsList', host);
+    let lastVis = null;
+    const renderVisitors = () => {
+      if (!visEl || !lastVis) return;
+      visEl.innerHTML = visitorsHtml(lastVis);
+      const inp = visEl.querySelector('.name-form__input');
+      if (inp) { inp.focus(); inp.select(); }
+    };
+    if (visEl) {
+      visEl.addEventListener('click', (e) => {
+        const ren = e.target.closest('[data-rename]');
+        if (ren) { play('click'); editingGuest = Number(ren.getAttribute('data-rename')) || 0; renderVisitors(); return; }
+        const cancel = e.target.closest('[data-name-cancel]');
+        if (cancel) { play('click'); editingGuest = 0; renderVisitors(); }
+      });
+      visEl.addEventListener('submit', async (e) => {
+        const form = e.target.closest('[data-name-form]');
+        if (!form) return;
+        e.preventDefault();
+        const n = Number(form.getAttribute('data-name-form')) || 0;
+        const input = form.querySelector('.name-form__input');
+        const guest = lastVis && lastVis.list ? lastVis.list.find((x) => x.n === n) : null;
+        if (!guest) return;
+        const saveBtn = form.querySelector('.name-form__btn--save');
+        if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'сохраняем…'; }
+        let res;
+        try { res = await saveGuestName(guest, input ? input.value : ''); }
+        catch (err) { res = { name: guest.name || '', localOnly: true, raw: guest.rawName || [0, 0, 0] }; }
+        guest.name = res.name;
+        guest.localName = !!res.localOnly;
+        if (res.raw) guest.rawName = res.raw;
+        editingGuest = 0;
+        writeJson(VISITORS_CACHE_KEY, {
+          at: lastVis.at || Date.now(), count: lastVis.count || 0, list: lastVis.list, missing: lastVis.missing || [],
+        });
+        renderVisitors();
+        play('sparkle');
+      });
+      visEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && e.target.closest && e.target.closest('.name-form')) {
+          e.stopPropagation();
+          editingGuest = 0;
+          renderVisitors();
+        }
+      });
+    }
     const load = async () => {
+      editingGuest = 0;
       if (refresh) { refresh.disabled = true; refresh.textContent = 'обновляем…'; }
       const stats = await getStats();
       if (!alive()) return;
@@ -657,11 +843,11 @@
 
       // если гостей много — сначала показываем то, что уже сохранено, и статус загрузки
       const cache = readVisitorsCache();
-      const visEl = $('#visitorsList', host);
       const sumEl = $('#visitorsSum', host);
       if (sumEl) sumEl.textContent = stats.visitorsCount + ' ' + plural(stats.visitorsCount, GUESTS_FORMS);
       if (visEl && stats.online && stats.visitorsCount > 12 && cache && cache.list && cache.list.length) {
-        visEl.innerHTML = visitorsHtml(Object.assign({ today: dayIdx(new Date()), online: true }, cache));
+        lastVis = Object.assign({ today: dayIdx(new Date()), online: true }, cache);
+        renderVisitors();
       }
       if (noteEl) {
         noteEl.classList.remove('is-warn');
@@ -670,7 +856,8 @@
 
       const vis = await getVisitors(stats.visitorsCount, stats.online);
       if (!alive()) return;
-      if (visEl) visEl.innerHTML = visitorsHtml(vis);
+      lastVis = vis;
+      if (visEl) renderVisitors();
       if (sumEl) sumEl.textContent = vis.list.length + ' ' + plural(vis.list.length, GUESTS_FORMS) + (vis.missing && vis.missing.length ? ' · профилей нет: ' + vis.missing.length : '');
       if (noteEl) {
         let note;
@@ -698,5 +885,8 @@
     getVisitors,
     encodeProfile,
     decodeProfile,
+    normalizeName,
+    encodeNameValues,
+    decodeNameValues,
   };
 })();
