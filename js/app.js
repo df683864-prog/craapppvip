@@ -253,7 +253,7 @@
           '<button class="home__button" id="readBtn" type="button">читать</button>' +
         '</div>' +
         '<div class="concert" id="concert" hidden aria-label="Пончик поёт на сцене">' +
-          '<img class="concert__singer" src="' + G + 'mascot-sing.webp" alt="Пончик поёт в микрофон на сцене перед толпой" draggable="false">' +
+          '<img class="concert__singer" src="' + G + 'mascot-sing.webp?v=2" alt="Пончик поёт в микрофон на сцене перед толпой" draggable="false">' +
           '<div class="concert__notes" aria-hidden="true"><span>♪</span><span>♫</span><span>♪</span><span>♫</span><span>♪</span><span>♫</span></div>' +
           '<div class="concert__caption">' +
             '<div class="concert__title">Пончик поёт!</div>' +
