@@ -710,8 +710,36 @@
     return toggle();
   }
 
+  // ---------- ОСТАНОВКА ЗВУКА ПРИ УХОДЕ СО СТРАНИЦЫ ----------
+  // Гасим песню, эмбиент и приостанавливаем AudioContext, когда вкладку закрывают
+  // или уходят на другой адрес. Иначе в некоторых браузерах фоновая страница ещё
+  // какое-то время живёт и звук продолжает играть, будто сайт всё ещё открыт.
+  let hiddenStopped = false;
+  function stopEverything() {
+    stopSong();
+    stopAmbient();
+    if (ctx) { try { if (ctx.state === 'running') ctx.suspend(); } catch (e) {} }
+  }
+  function onPageHide() {
+    hiddenStopped = true;
+    stopEverything();
+  }
+  // если страница вернулась из bfcache (кнопка «назад») — включаем звук обратно
+  function onPageShowBack() {
+    if (!hiddenStopped) return;
+    hiddenStopped = false;
+    if (ctx && on) {
+      try { if (ctx.state === 'suspended') ctx.resume().catch(() => {}); } catch (e) {}
+      refreshAmbient();
+    }
+  }
+  window.addEventListener('pagehide', onPageHide);
+  window.addEventListener('beforeunload', onPageHide);
+  window.addEventListener('pageshow', (e) => { if (e.persisted) onPageShowBack(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && hiddenStopped) onPageShowBack(); });
+
   window.Sound = {
-    unlock, setScene, play, toggle, setOn, isOn: readOn, playSong, stopSong,
+    unlock, setScene, play, toggle, setOn, isOn: readOn, playSong, stopSong, stopEverything,
     get ctx() { return ctx; },
     get scene() { return scene; },
     get hasAmbient() { return !!amb; },

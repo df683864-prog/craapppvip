@@ -227,6 +227,8 @@
     setTimeout(() => { if (concertActive) { Sound.play('sparkle'); Sound.play('bell'); } }, 200);
     const ok = Sound.playSong(SONG_URL, (ended) => { endConcert(!!ended); });
     if (!ok) { showToast('Не получилось включить песню'); endConcert(false); }
+    // отметка в статистике (админ-панель): кто и когда включил песню «Пончик»
+    else if (window.Admin && window.Admin.trackSong) { try { window.Admin.trackSong(); } catch (e) {} }
   }
   function endConcert(natural) {
     if (concertActive) {

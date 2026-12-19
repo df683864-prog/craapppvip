@@ -20,6 +20,16 @@
   const REG_KEY = 'reg';
   const USER_PREFIX = 'guest-';
   const DEV_PREFIX = 'dev-';
+  // Учёт песни «Пончик»: общие счётчики прослушиваний и личный счётчик каждого гостя.
+  const SONG_TOTAL_KEY = 'plays-total';
+  const SONG_DAY_PREFIX = 'plays-day-';
+  const SONG_PREFIX = 'song-';
+  const SONGX_PREFIX = 'songx-';
+  const SONGX_USED_KEY = 'songxused';
+  // Метка «гость подтверждён»: её ставит браузер сразу после успешной регистрации.
+  // Нужна, чтобы в админке не показывались «осиротевшие» номера, если регистрация
+  // оборвалась на середине (номер на сервере занят, а браузер его так и не получил).
+  const OK_PREFIX = 'okg-';
   const LOCAL_KEY = 'fotomania_visits_v1';
   const VISITOR_KEY = 'fotomania_visitor_v3';
   const VISITORS_CACHE_KEY = 'fotomania_visitors_cache_v3';
@@ -44,6 +54,8 @@
   const MONTHS_SHORT = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
   const VISITS_FORMS = ['посещение', 'посещения', 'посещений'];
   const GUESTS_FORMS = ['гость', 'гостя', 'гостей'];
+  const PLAY_FORMS = ['прослушивание', 'прослушивания', 'прослушиваний'];
+  const TIMES_FORMS = ['раз', 'раза', 'раз'];
   function dayKey(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
   function plural(n, forms) {
     const a = Math.abs(n) % 100, b = a % 10;
@@ -76,6 +88,16 @@
     if (m < 60) return m + ' мин назад';
     if (m < 1440) return Math.round(m / 60) + ' ч назад';
     return Math.round(m / 1440) + ' дн назад';
+  }
+  function minStr(m) { return pad2(Math.floor(m / 60)) + ':' + pad2(m % 60); }
+  // «сегодня в 14:05», «вчера в 20:10», «18.12 в 09:30»
+  function whenText(day, min, today) {
+    if (typeof today !== 'number') today = dayIdx(new Date());
+    const hm = typeof min === 'number' && min > 0 ? ' в ' + minStr(min) : '';
+    if (!day) return '';
+    if (day === today) return 'сегодня' + hm;
+    if (day === today - 1) return 'вчера' + hm;
+    return dateShort(day) + hm;
   }
 
   // ---------- СПРАВОЧНИКИ ПРОФИЛЯ ----------
@@ -181,6 +203,31 @@
     };
   }
 
+  // ---------- ПРОСЛУШИВАНИЯ ПЕСНИ (ОДНО ЧИСЛО НА ГОСТЯ) ----------
+  // plays 9 · firstDay 10 · lastDay 10 · lastMin (минута дня 0..1439) 11 = 40 бит
+  function encodeSong(s) {
+    const fields = [
+      [Math.min(511, Math.max(0, (s && s.plays) | 0)), 9],
+      [(s && s.firstDay) | 0, 10], [(s && s.lastDay) | 0, 10], [Math.min(1439, Math.max(0, (s && s.lastMin) | 0)), 11],
+    ];
+    let v = 0n, sh = 0n;
+    for (let i = 0; i < fields.length; i++) {
+      const bits = BigInt(fields[i][1]);
+      v |= (BigInt(fields[i][0]) & ((1n << bits) - 1n)) << sh;
+      sh += bits;
+    }
+    return Number(v);
+  }
+  function decodeSong(num) {
+    let v = BigInt(Math.max(0, Math.floor(Number(num) || 0)));
+    let sh = 0n;
+    const take = (bits) => { const b = BigInt(bits); const out = Number((v >> sh) & ((1n << b) - 1n)); sh += b; return out; };
+    const plays = take(9), firstDay = take(10), lastDay = take(10), lastMin = take(11);
+    if (!plays) return null;
+    return { plays, firstDay, lastDay, lastMin };
+  }
+  function emptySong() { return { plays: 0, firstDay: 0, lastDay: 0, lastMin: 0 }; }
+
   // ---------- ИМЕНА ГОСТЕЙ ----------
   // Имя хранится в счётчике abacus как число: 4 младших бита — длина имени,
   // остальные 49 бит — до 7 символов по 7 бит (алфавит из 74 символов).
@@ -259,6 +306,23 @@
     try {
       if (v && v.id && v.token) document.cookie = 'fm_v=' + v.id + '.' + encodeURIComponent(v.token) + '; path=/; max-age=31536000; SameSite=Lax';
     } catch (e) {}
+  }
+  // запасная копия токена для счётчика песни song-N
+  function readSongCookie() {
+    try {
+      const m = String(document.cookie || '').match(/(?:^|;\s*)fm_st=(\d+)\.([0-9a-f-]+)/i);
+      return m ? { id: Number(m[1]), token: m[2] } : null;
+    } catch (e) { return null; }
+  }
+  function writeSongCookie(v) {
+    try {
+      if (v && v.id && v.songToken) document.cookie = 'fm_st=' + v.id + '.' + encodeURIComponent(v.songToken) + '; path=/; max-age=31536000; SameSite=Lax';
+    } catch (e) {}
+  }
+  function restoreSongToken() {
+    if (!visitor || visitor.songToken || !visitor.id) return;
+    const sc = readSongCookie();
+    if (sc && sc.id === visitor.id) visitor.songToken = sc.token;
   }
 
   // ---------- ЗАПРОСЫ К СЕРВИСУ ----------
@@ -357,11 +421,17 @@
     if (typeof visitor.device !== 'number') visitor.device = detectDevice();
     if (typeof visitor.lang !== 'number') visitor.lang = detectLang();
     if (typeof visitor.tz !== 'number') visitor.tz = detectTz();
+    // поля учёта песни
+    if (!visitor.song || typeof visitor.song !== 'object') visitor.song = emptySong();
+    if (typeof visitor.songSynced !== 'number') visitor.songSynced = 0;
+    if (typeof visitor.songToken !== 'string') visitor.songToken = '';
+    if (typeof visitor.songFallback !== 'boolean') visitor.songFallback = false;
+    restoreSongToken();
     touchPage();
     writeJson(VISITOR_KEY, visitor);
   }
 
-  function saveVisitor() { writeJson(VISITOR_KEY, visitor); writeVisitorCookie(visitor); }
+  function saveVisitor() { writeJson(VISITOR_KEY, visitor); writeVisitorCookie(visitor); writeSongCookie(visitor); }
 
   // set профиля по токену: 'ok' — сохранили; 'denied' — сервис прямо отказал (ключ истёк
   // или токен не подходит); 'retry' — временная беда (сеть, лимит, сбой) — гость остаётся тем же.
@@ -408,8 +478,16 @@
     }
     if (!tok) { const ck = readVisitorCookie(); if (ck && ck.id === n) tok = ck.token; }
     if (!tok && visitor && visitor.id === n && visitor.token) tok = visitor.token;
+    if (visitor.id !== n) {
+      // сменился номер гостя — личные данные песни от старого номера не переносим
+      visitor.song = emptySong();
+      visitor.songSynced = 0;
+      visitor.songToken = '';
+      visitor.songFallback = false;
+    }
     visitor.id = n;
     visitor.token = tok;
+    restoreSongToken();
     if (serverProfile) {
       visitor.visits = Math.max(Number(visitor.visits) || 0, serverProfile.visits) || 1;
       visitor.pages = ((visitor.pages | 0) | serverProfile.pages) & 511;
@@ -418,6 +496,26 @@
     }
     delete visitor.restored;
     saveVisitor();
+  }
+
+  // Подтягивает с сервера счётчик прослушиваний песни (когда локальные данные потеряны,
+  // но гость восстановлен по cookie) — чтобы не затереть накопленное меньшим числом.
+  async function mergeRemoteSong() {
+    if (!visitor || !visitor.id) return;
+    const rs = await pacedGet('get', SONG_PREFIX + visitor.id, NS_GUESTS);
+    const rem = rs && typeof rs.value === 'number' ? decodeSong(rs.value) : null;
+    if (!rem) return;
+    if (!visitor.song || typeof visitor.song !== 'object') visitor.song = emptySong();
+    const s = visitor.song;
+    const localPlays = Number(s.plays) || 0;
+    if (rem.plays > localPlays) {
+      s.plays = Math.min(511, rem.plays);
+      if (rem.firstDay) s.firstDay = rem.firstDay;
+      s.lastDay = rem.lastDay; s.lastMin = rem.lastMin;
+    } else if (!s.firstDay && rem.firstDay) {
+      s.firstDay = rem.firstDay;
+    }
+    visitor.songSynced = Math.max(Number(visitor.songSynced) || 0, rem.plays);
   }
 
   // Обновляет профиль на сервере. Личность гостя привязана к устройству (dev-<did> → номер гостя):
@@ -452,6 +550,7 @@
         visitor.pages = ((visitor.pages | 0) | p.pages) & 511;
         if (typeof p.firstDay === 'number') visitor.firstDay = Math.min(visitor.firstDay, p.firstDay);
         visitor.lastDay = Math.max(visitor.lastDay, p.lastDay);
+        await mergeRemoteSong();
         delete visitor.restored;
       } else if (cur === null) {
         visitor.token = ''; // ключ профиля исчез — восстановим через ключ устройства
@@ -525,9 +624,101 @@
     syncChain = syncChain.then(async () => {
       try {
         while (syncDirty) { syncDirty = false; await pushProfile().catch(() => {}); }
+        await markGuestOk().catch(() => {});
       } finally { syncRunning = false; }
+      // если прослушивания песни не успели отправиться (например, не было сети) — досылаем
+      if (visitor && visitor.id && visitor.song && (Number(visitor.song.plays) || 0) > (Number(visitor.songSynced) || 0)) syncSong();
     });
     return syncChain;
+  }
+
+  // Ставит метку ok-N, когда гость успешно зарегистрирован и известен этому браузеру.
+  async function markGuestOk() {
+    if (!visitor || !visitor.id) return;
+    if (Number(visitor.okFor) === Number(visitor.id)) return;
+    const r = await createKey(OK_PREFIX + visitor.id, 1);
+    if (r && (r.status === 'ok' || r.status === 'exists')) { visitor.okFor = visitor.id; saveVisitor(); }
+  }
+
+  // ---------- УЧЁТ ПРОСЛУШИВАНИЙ ПЕСНИ «ПОНЧИК» ----------
+  let songChain = Promise.resolve(), songRunning = false, songDirty = false;
+
+  // Отправляет накопленные прослушивания на сервер. Пока у браузера есть токен ключа song-N,
+  // обновляем упакованное число (сколько раз, когда первый и последний раз).
+  // Если токен утерян (браузер полностью очищали), а ключ уже есть, считаем добавочные
+  // прослушивания отдельным счётчиком songx-N — админка их суммирует.
+  async function pushSong() {
+    if (!visitor || !visitor.id) return;
+    const s = visitor.song;
+    if (!s || typeof s !== 'object') return;
+    const plays = Number(s.plays) || 0;
+    const synced = Number(visitor.songSynced) || 0;
+    if (plays <= synced) return;
+    if (visitor.songFallback) {
+      let ok = false;
+      for (let i = synced; i < plays; i++) {
+        const r = await apiGet('hit', SONGX_PREFIX + visitor.id, NS_GUESTS);
+        if (r && typeof r.value === 'number') ok = true;
+      }
+      if (ok) { visitor.songSynced = plays; saveVisitor(); apiGet('hit', SONGX_USED_KEY, NS_GUESTS); }
+      return;
+    }
+    const packed = encodeSong(s);
+    if (visitor.songToken) {
+      const r = await postRetry('set', SONG_PREFIX + visitor.id, 'value=' + packed + '&token=' + encodeURIComponent(visitor.songToken));
+      if (r && typeof r.value === 'number') { visitor.songSynced = plays; saveVisitor(); return; }
+      if (r && r.status === 'retry') return;
+      visitor.songToken = '';
+      saveVisitor();
+    }
+    const made = await postRetry('create', SONG_PREFIX + visitor.id, 'initializer=' + packed);
+    if (made && made.admin_key) {
+      visitor.songToken = made.admin_key;
+      visitor.songSynced = plays;
+      saveVisitor();
+      return;
+    }
+    if (made && made.status === 409) {
+      visitor.songFallback = true;
+      saveVisitor();
+      let ok = false;
+      for (let i = synced; i < plays; i++) {
+        const r = await apiGet('hit', SONGX_PREFIX + visitor.id, NS_GUESTS);
+        if (r && typeof r.value === 'number') ok = true;
+      }
+      if (ok) { visitor.songSynced = plays; saveVisitor(); apiGet('hit', SONGX_USED_KEY, NS_GUESTS); }
+    }
+  }
+  function syncSong() {
+    songDirty = true;
+    if (songRunning) return songChain;
+    songRunning = true;
+    songChain = songChain.then(async () => {
+      try { while (songDirty) { songDirty = false; await pushSong().catch(() => {}); } }
+      finally { songRunning = false; }
+    });
+    return songChain;
+  }
+
+  // Вызывается, когда гость нажал на Пончика и зазвучала песня.
+  async function trackSong() {
+    const now = new Date();
+    const d = dayIdx(now);
+    const min = now.getHours() * 60 + now.getMinutes();
+    if (visitor) {
+      if (!visitor.song || typeof visitor.song !== 'object') visitor.song = emptySong();
+      const s = visitor.song;
+      s.plays = Math.min(511, (Number(s.plays) || 0) + 1);
+      if (!s.firstDay) s.firstDay = d;
+      s.lastDay = d; s.lastMin = min;
+      saveVisitor();
+    }
+    // общие счётчики: всего и за сегодня
+    apiGet('hit', SONG_TOTAL_KEY, NS_GUESTS);
+    apiGet('hit', SONG_DAY_PREFIX + dayKey(now), NS_GUESTS);
+    // если гость ещё не зарегистрирован — дожидаемся регистрации и отправляем
+    if (!visitor || !visitor.id) { try { await syncProfile(); } catch (e) {} }
+    return syncSong();
   }
 
   async function hitGlobalCounters() {
@@ -571,15 +762,26 @@
   }
 
   // ---------- СТАТИСТИКА ДЛЯ АДМИН-ПАНЕЛИ ----------
-  function buildStats(keys, total, regCount, daysMap, source, online) {
-    const days = keys.map((k) => {
+  function dayCells(keys, map) {
+    return keys.map((k) => {
       const p = k.split('-').map(Number);
       const dt = new Date(p[0], p[1] - 1, p[2]);
-      return { key: k, weekday: WEEKDAYS[dt.getDay()], label: p[2] + '.' + pad2(p[1]), count: Math.max(0, Number(daysMap[k]) || 0) };
+      return { key: k, weekday: WEEKDAYS[dt.getDay()], label: p[2] + '.' + pad2(p[1]), count: Math.max(0, Number(map[k]) || 0) };
     });
+  }
+  function buildStats(keys, total, regCount, daysMap, source, online, song) {
+    const days = dayCells(keys, daysMap);
     const today = days[days.length - 1];
     const week = days.reduce((s, d) => s + d.count, 0);
-    return { total: Math.max(0, Number(total) || 0), today: today.count, week, days, visitorsCount: Math.max(0, Number(regCount) || 0), source, online };
+    const songDays = dayCells(keys, (song && song.songDays) || {});
+    const songToday = songDays[songDays.length - 1].count;
+    const songWeek = songDays.reduce((s, d) => s + d.count, 0);
+    return {
+      total: Math.max(0, Number(total) || 0), today: today.count, week, days,
+      visitorsCount: Math.max(0, Number(regCount) || 0),
+      songTotal: Math.max(0, Number(song && song.songTotal) || 0), songToday, songWeek, songDays,
+      source, online,
+    };
   }
 
   async function getStats() {
@@ -589,17 +791,25 @@
     const local = readJson(LOCAL_KEY, {});
     const cached = local.remote || {};
     try {
-      const res = await Promise.all([pacedGet('get', TOTAL_KEY), pacedGet('get', REG_KEY, NS_GUESTS)].concat(keys.map((k) => pacedGet('get', DAY_PREFIX + k))));
+      const res = await Promise.all(
+        [pacedGet('get', TOTAL_KEY), pacedGet('get', REG_KEY, NS_GUESTS)]
+          .concat(keys.map((k) => pacedGet('get', DAY_PREFIX + k)))
+          .concat([pacedGet('get', SONG_TOTAL_KEY, NS_GUESTS)])
+          .concat(keys.map((k) => pacedGet('get', SONG_DAY_PREFIX + k, NS_GUESTS)))
+      );
       if (res.some((r) => r && r.error)) throw new Error('stats unavailable');
       const val = (r) => (r && typeof r.value === 'number' ? r.value : 0);
       const fresh = { total: val(res[0]), reg: val(res[1]), days: Object.assign({}, cached.days || {}), synced: Date.now() };
       keys.forEach((k, i) => { fresh.days[k] = val(res[i + 2]); });
+      fresh.songTotal = val(res[9]);
+      fresh.songDays = Object.assign({}, cached.songDays || {});
+      keys.forEach((k, i) => { fresh.songDays[k] = val(res[10 + i]); });
       local.remote = fresh;
       writeJson(LOCAL_KEY, local);
-      return buildStats(keys, fresh.total, fresh.reg, fresh.days, 'remote', true);
+      return buildStats(keys, fresh.total, fresh.reg, fresh.days, 'remote', true, fresh);
     } catch (e) { /* сервис недоступен — используем сохранённое */ }
-    if (typeof cached.total === 'number') return buildStats(keys, cached.total, cached.reg || 0, cached.days || {}, 'remote-cache', false);
-    return buildStats(keys, local.visits || 0, 0, local.days || {}, 'local', false);
+    if (typeof cached.total === 'number') return buildStats(keys, cached.total, cached.reg || 0, cached.days || {}, 'remote-cache', false, cached);
+    return buildStats(keys, local.visits || 0, 0, local.days || {}, 'local', false, null);
   }
 
   function readVisitorsCache() { return readJson(VISITORS_CACHE_KEY, null); }
@@ -677,9 +887,16 @@
     const list = [], missing = [];
     const localNames = readLocalNames();
     try {
+      // добавочные прослушивания (songx-N) появляются только если у браузера потерялся токен;
+      // обычно их нет, поэтому проверяем один общий флажок
+      const sxUsed = await pacedGet('get', SONGX_USED_KEY, NS_GUESTS);
+      const useX = !!(sxUsed && Number(sxUsed.value) > 0);
       for (let n = 1; n <= cap; n++) {
         const r = await pacedGet('get', USER_PREFIX + n, NS_GUESTS);
         if (r && typeof r.value === 'number' && r.value > 0) {
+          // показываем только подтверждённых гостей (метку ставит их браузер при регистрации)
+          const okr = await pacedGet('get', OK_PREFIX + n, NS_GUESTS);
+          if (!(okr && typeof okr.value === 'number' && okr.value > 0)) { missing.push(n); continue; }
           const p = decodeProfile(r.value);
           p.n = n;
           const nm = await fetchGuestName(n);
@@ -689,6 +906,17 @@
           if (Object.prototype.hasOwnProperty.call(localNames, String(n))) {
             p.name = String(localNames[String(n)] || '');
             p.localName = true;
+          }
+          // прослушивания песни «Пончик»
+          const rs = await pacedGet('get', SONG_PREFIX + n, NS_GUESTS);
+          p.song = rs && typeof rs.value === 'number' ? decodeSong(rs.value) : null;
+          if (useX) {
+            const rx = await pacedGet('get', SONGX_PREFIX + n, NS_GUESTS);
+            const xv = rx && typeof rx.value === 'number' ? rx.value : 0;
+            if (xv > 0) {
+              if (p.song) p.song.plays += xv;
+              else p.song = { plays: xv, firstDay: 0, lastDay: 0, lastMin: 0 };
+            }
           }
           list.push(p);
         } else {
@@ -828,8 +1056,11 @@
     );
   }
 
-  function chartHtml(stats) {
-    if (!stats) return '<div class="chart chart--loading">загружаем график…</div>';
+  function chartHtml(stats, opts) {
+    const o = opts || {};
+    const forms = o.forms || VISITS_FORMS;
+    const ariaLabel = o.aria || 'Посещения по дням за последние 7 дней';
+    if (!stats || !stats.days) return '<div class="chart chart--loading">загружаем график…</div>';
     const max = Math.max(1, Math.max.apply(null, stats.days.map((d) => d.count)));
     const last = stats.days.length - 1;
     let cols = '';
@@ -837,7 +1068,7 @@
       // максимум — 80% высоты: сверху остаётся место для всплывающей подсказки
       const pct = d.count > 0 ? Math.max(6, Math.round((d.count / max) * 80)) : 0;
       const isToday = i === last;
-      const aria = d.weekday + ', ' + d.label + ': ' + d.count + ' ' + plural(d.count, VISITS_FORMS);
+      const aria = d.weekday + ', ' + d.label + ': ' + d.count + ' ' + plural(d.count, forms);
       cols +=
         '<div class="chart__col">' +
           '<button class="chart__hit' + (isToday ? ' is-today' : '') + (d.count === 0 ? ' is-zero' : '') + '" type="button" style="--pct:' + pct + '%" aria-label="' + esc(aria) + '">' +
@@ -848,10 +1079,38 @@
         '</div>';
     });
     return (
-      '<div class="chart" role="group" aria-label="Посещения по дням за последние 7 дней">' +
+      '<div class="chart" role="group" aria-label="' + esc(ariaLabel) + '">' +
         '<div class="chart__y" aria-hidden="true"><span>' + max + '</span><span>0</span></div>' +
         '<div class="chart__cols">' + cols + '</div>' +
       '</div>'
+    );
+  }
+
+  // Сводка по песне: всего / сегодня / за 7 дней / последний раз.
+  function lastListenOf(list) {
+    let best = null;
+    (list || []).forEach((g) => {
+      if (g.song && g.song.plays && g.song.lastDay) {
+        const key = g.song.lastDay * 1440 + (g.song.lastMin || 0);
+        if (!best || key > best.key) {
+          best = {
+            key: key, lastDay: g.song.lastDay, lastMin: g.song.lastMin || 0, n: g.n,
+            label: g.name ? g.name : 'Гость №' + g.n,
+          };
+        }
+      }
+    });
+    return best;
+  }
+  function songStatsHtml(stats, last, today) {
+    const v = (n) => (stats ? String(n) : '…');
+    const lastTxt = last ? whenText(last.lastDay, last.lastMin, today) : (stats && stats.songTotal > 0 ? '—' : 'пока не слушали');
+    const lastHint = last ? last.label : ' ';
+    return (
+      '<div class="song-stat song-stat--main"><span>всего прослушиваний</span><b>' + v(stats && stats.songTotal) + '</b><i>' + (stats ? plural(stats.songTotal, PLAY_FORMS) : ' ') + '</i></div>' +
+      '<div class="song-stat"><span>сегодня</span><b>' + v(stats && stats.songToday) + '</b><i>' + (stats ? plural(stats.songToday, PLAY_FORMS) : ' ') + '</i></div>' +
+      '<div class="song-stat"><span>за 7 дней</span><b>' + v(stats && stats.songWeek) + '</b><i>' + (stats ? plural(stats.songWeek, PLAY_FORMS) : ' ') + '</i></div>' +
+      '<div class="song-stat song-stat--last"><span>последний раз</span><b>' + esc(lastTxt) + '</b><i>' + esc(lastHint) + '</i></div>'
     );
   }
 
@@ -917,8 +1176,18 @@
         '<div class="visitor__geo">' + esc(TZ_LABELS[v.tz] || TZ_LABELS[0]) + ' · язык: ' + esc(LANGS[v.lang] || 'другой') + '</div>' +
         '<div class="visitor__dates">заходов: <b>' + v.visits + '</b> · впервые: ' + esc(firstTxt) + ' · последний: ' + esc(lastTxt) + '</div>' +
         '<div class="visitor__pages">' + pagesChips(v.pages) + '</div>' +
+        songLineHtml(v, today) +
       '</article>'
     );
+  }
+
+  function songLineHtml(v, today) {
+    const s = v.song;
+    if (s && s.plays > 0) {
+      const when = s.lastDay ? ' · последний раз ' + whenText(s.lastDay, s.lastMin, today) : '';
+      return '<div class="visitor__song"><span class="visitor__song-ico" aria-hidden="true">♪</span><span><b>песня «Пончик»:</b> ' + s.plays + ' ' + plural(s.plays, TIMES_FORMS) + esc(when) + '</span></div>';
+    }
+    return '<div class="visitor__song visitor__song--none"><span class="visitor__song-ico" aria-hidden="true">♪</span><span>песню пока не включал</span></div>';
   }
 
   function visitorsHtml(res) {
@@ -950,6 +1219,12 @@
           '<section class="admin-chart-box">' +
             '<div class="admin-chart-head"><h2>посещения за последние 7 дней</h2><span class="admin-chart-sum" id="adminWeek"></span></div>' +
             '<div id="adminChart">' + chartHtml(null) + '</div>' +
+          '</section>' +
+          '<section class="admin-chart-box song-box">' +
+            '<div class="admin-chart-head"><h2>♪ песня «Пончик»</h2><span class="admin-chart-sum" id="songSum"></span></div>' +
+            '<div class="song-stats" id="songStats">' + songStatsHtml(null, null) + '</div>' +
+            '<div id="songChart">' + chartHtml(null, { forms: PLAY_FORMS, aria: 'Прослушивания песни по дням за последние 7 дней' }) + '</div>' +
+            '<p class="visitors-note">Здесь видно, когда гости включали песню «Пончик» (нажали на Пончика на главной): общее число прослушиваний по дням и у каждого гостя в его карточке.</p>' +
           '</section>' +
           '<section class="admin-chart-box visitors-box">' +
             '<div class="admin-chart-head"><h2>кто заходил</h2><span class="admin-chart-sum" id="visitorsSum"></span></div>' +
@@ -1050,15 +1325,22 @@
       const weekEl = $('#adminWeek', host);
       if (weekEl) weekEl.textContent = 'итого: ' + stats.week + ' ' + plural(stats.week, VISITS_FORMS);
       const noteEl = $('#adminNote', host);
+      const songSumEl = $('#songSum', host);
+      const songStatsEl = $('#songStats', host);
+      const songChartEl = $('#songChart', host);
+      const todayNow = dayIdx(new Date());
+      if (songSumEl) songSumEl.textContent = 'итого за 7 дней: ' + stats.songWeek + ' ' + plural(stats.songWeek, PLAY_FORMS);
+      if (songChartEl) songChartEl.innerHTML = chartHtml({ days: stats.songDays }, { forms: PLAY_FORMS, aria: 'Прослушивания песни по дням за последние 7 дней' });
 
       // если гостей много — сначала показываем то, что уже сохранено, и статус загрузки
       const cache = readVisitorsCache();
       const sumEl = $('#visitorsSum', host);
       if (sumEl) sumEl.textContent = stats.visitorsCount + ' ' + plural(stats.visitorsCount, GUESTS_FORMS);
       if (visEl && stats.online && stats.visitorsCount > 12 && cache && cache.list && cache.list.length) {
-        lastVis = Object.assign({ today: dayIdx(new Date()), online: true }, cache);
+        lastVis = Object.assign({ today: todayNow, online: true }, cache);
         renderVisitors();
       }
+      if (songStatsEl) songStatsEl.innerHTML = songStatsHtml(stats, lastListenOf(lastVis && lastVis.list), todayNow);
       if (noteEl) {
         noteEl.classList.remove('is-warn');
         noteEl.textContent = stats.online ? 'обновлено ' + timeStr(new Date()) + ' · загружаем профили гостей…' : '';
@@ -1068,6 +1350,7 @@
       if (!alive()) return;
       lastVis = vis;
       if (visEl) renderVisitors();
+      if (songStatsEl) songStatsEl.innerHTML = songStatsHtml(stats, lastListenOf(vis.list), todayNow);
       if (sumEl) sumEl.textContent = vis.list.length + ' ' + plural(vis.list.length, GUESTS_FORMS);
       // плитка «уникальных гостей» — по реально найденным профилям, а не по счётчику выданных номеров
       const guestTile = host.querySelector('.stat-tile--guests');
@@ -1106,6 +1389,9 @@
     normalizeName,
     encodeNameValues,
     decodeNameValues,
+    encodeSong,
+    decodeSong,
+    trackSong,
     deviceId,
   };
 })();
