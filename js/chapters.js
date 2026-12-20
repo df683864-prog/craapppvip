@@ -105,7 +105,7 @@
         '<div class="chapter-grid">' +
           ch.panels.map((p, i) =>
             '<button class="panel ' + layoutClass(p) + ' panel--c' + (total === 4 ? 6 : 4) + '" type="button" data-i="' + i + '" aria-label="Кадр ' + (i + 1) + ': ' + esc(p.cap) + '">' +
-              '<span class="panel-img"><img src="' + p.img + '" alt="' + esc(p.cap) + '" draggable="false"></span>' +
+              '<span class="panel-img"><img src="' + p.img + '" alt="' + esc(p.cap) + '" draggable="false" decoding="async"></span>' +
               '<span class="panel-tape" aria-hidden="true"></span>' +
               '<span class="panel-label"><b>' + String(i + 1).padStart(2, '0') + '</b> ' + esc(p.cap) + '</span>' +
               '<span class="panel-plus" aria-hidden="true">+</span>' +
@@ -129,7 +129,7 @@
         '</div>' +
         '<div class="chapter-nav">' +
           (ch.id > 1 ? '<a class="btn-pill btn-pill--ghost" href="#/chapter/' + (ch.id - 1) + '">← ' + list[ch.id - 2].num + '</a>' : '<span></span>') +
-          '<span class="chapter-hint">' + (dark ? 'Нажимай на кадры — оно озвучит каждый. Не мигай.' : 'Нажимай на кадры — Пончик озвучит каждый') + '</span>' +
+          '<span class="chapter-hint">' + (dark ? 'Нажимай на кадры — оно озвучит каждый. Не моргай.' : 'Нажимай на кадры — Пончик озвучит каждый') + '</span>' +
           (ch.id < list.length ? '<a class="btn-pill btn-pill--ghost" href="#/chapter/' + (ch.id + 1) + '">' + list[ch.id].num + ' →</a>' : '<span></span>') +
         '</div>' +
       '</div>';

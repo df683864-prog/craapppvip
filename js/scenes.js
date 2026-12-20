@@ -20,16 +20,40 @@
   const DIMG = {};
   let loadedCount = 0;
 
+  // SVG-картинку один раз растрируем в offscreen-canvas: drawImage с канваса намного быстрее, чем с SVG каждый кадр
+  function rasterize(im) {
+    try {
+      const w = im.naturalWidth || im.width || 520, h = im.naturalHeight || im.height || 560;
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      c.getContext('2d').drawImage(im, 0, 0, w, h);
+      return c;
+    } catch (e) { return im; }
+  }
+  // затемнённая копия спрайта (вместо дорогого ctx.filter в каждом кадре)
+  function tinted(im, filter) {
+    try {
+      const w = im.naturalWidth || im.width, h = im.naturalHeight || im.height;
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const g = c.getContext('2d'); g.filter = filter; g.drawImage(im, 0, 0, w, h);
+      return c;
+    } catch (e) { return im; }
+  }
+
   function preload() {
     const jobs = Object.keys(FILES).map((k) => new Promise((res) => {
       const im = new Image();
-      im.onload = () => { IMG[k] = im; loadedCount++; res(); };
+      im.onload = () => {
+        IMG[k] = im;
+        if (k === 'vinyl') IMG.vinylDark = tinted(im, 'saturate(.55) brightness(.58) contrast(1.25)');
+        if (k === 'note') IMG.noteDark = tinted(im, 'grayscale(1) brightness(.55)');
+        loadedCount++; res();
+      };
       im.onerror = () => { IMG[k] = null; res(); };
       im.src = BASE + FILES[k];
     }));
     const djobs = Object.keys(DARK_FILES).map((k) => new Promise((res) => {
       const im = new Image();
-      im.onload = () => { DIMG[k] = im; loadedCount++; res(); };
+      im.onload = () => { DIMG[k] = rasterize(im); loadedCount++; res(); };
       im.onerror = () => { DIMG[k] = null; res(); };
       im.src = DARK + DARK_FILES[k];
     }));
@@ -60,8 +84,6 @@
   const PART = {}; // частицы для глав
   // «глаза» в окнах города (нормированные координаты внутри спрайта города)
   const CITY_EYES = Array.from({ length: 16 }, (_, i) => { const r = seeded(700 + i * 13); return { x: 0.06 + r() * 0.88, y: 0.34 + r() * 0.58, s: 0.55 + r() * 0.8, ph: r() * TAU, sp: 0.5 + r() * 1.3, kind: Math.floor(r() * 3) }; });
-  // «пальцы», поднимающиеся снизу
-  const FINGERS = Array.from({ length: 5 }, (_, i) => ({ x: 0.04 + i * 0.055, h: 0.1 + (i % 3) * 0.035, ph: i * 1.3, sp: 0.6 + (i % 2) * 0.3 }));
   const INK_DRIPS = Array.from({ length: 9 }, (_, i) => { const r = seeded(300 + i); return { x: 0.04 + i * 0.115 + r() * 0.05, len: 0.05 + r() * 0.12, w: 3 + r() * 5, sp: 0.05 + r() * 0.08, ph: r() }; });
   // плавающие «дудлы» для тёмных страниц
   const ASH = Array.from({ length: 42 }, () => { const r = seeded(Math.floor(R() * 1e9) + 7); return { x: r(), y: r(), s: 0.5 + r() * 1.2, sp: 0.006 + r() * 0.016, ph: r() * TAU, rot: r() * TAU, vr: (r() - 0.5) * 0.4, kind: Math.floor(r() * 6) }; });
@@ -112,17 +134,17 @@
     g.closePath(); g.fillStyle = color; g.fill(); g.restore();
   }
 
-  // глаз на canvas (для города, колец, частиц). lookX/lookY — куда смотрит зрачок (-1..1)
+  // глаз на canvas (для города, колец, частиц). lookX/lookY — куда смотрит зрачок (-1..1).
+  // Без clip() — так в разы быстрее на телефонах: зрачок подобран так, чтобы оставаться внутри века.
   function drawEyeC(g, x, y, rx, ry, lookX, lookY, col, blink) {
     g.save(); g.translate(x, y);
     if (blink) { g.strokeStyle = '#0e0b0c'; g.lineWidth = Math.max(2, ry * 0.4); g.lineCap = 'round'; g.beginPath(); g.moveTo(-rx, 0); g.quadraticCurveTo(0, ry * 0.5, rx, 0); g.stroke(); g.restore(); return; }
-    g.fillStyle = col || '#d9a52c'; g.strokeStyle = '#0e0b0c'; g.lineWidth = Math.max(1.5, ry * 0.22);
-    g.beginPath(); g.moveTo(-rx, 0); g.quadraticCurveTo(0, -ry * 2.1, rx, 0); g.quadraticCurveTo(0, ry * 2.1, -rx, 0); g.closePath(); g.fill(); g.stroke();
-    g.save(); g.clip();
-    const cx = lookX * rx * 0.42, cy = lookY * ry * 0.45;
-    g.fillStyle = '#8a1b1b'; g.beginPath(); g.arc(cx, cy, ry * 0.95, 0, TAU); g.fill();
-    g.fillStyle = '#07060a'; g.beginPath(); g.arc(cx + lookX * rx * 0.1, cy + lookY * ry * 0.1, ry * 0.48, 0, TAU); g.fill();
-    g.restore();
+    const out = () => { g.beginPath(); g.moveTo(-rx, 0); g.quadraticCurveTo(0, -ry * 2.1, rx, 0); g.quadraticCurveTo(0, ry * 2.1, -rx, 0); g.closePath(); };
+    g.fillStyle = col || '#d9a52c'; out(); g.fill();
+    const cx = lookX * rx * 0.34, cy = lookY * ry * 0.3;
+    g.fillStyle = '#8a1b1b'; g.beginPath(); g.arc(cx, cy, ry * 0.5, 0, TAU); g.fill();
+    g.fillStyle = '#07060a'; g.beginPath(); g.arc(cx + lookX * rx * 0.05, cy + lookY * ry * 0.05, ry * 0.25, 0, TAU); g.fill();
+    g.strokeStyle = '#0e0b0c'; g.lineWidth = Math.max(1.5, ry * 0.22); out(); g.stroke();
     g.restore();
   }
 
@@ -147,8 +169,11 @@
     glow.addColorStop(0, `rgba(${glowCol},0.28)`); glow.addColorStop(0.4, `rgba(${st >= 2 ? '181,50,43' : '246,211,107'},0.10)`); glow.addColorStop(1, 'rgba(246,211,107,0)');
     g.fillStyle = glow; g.fillRect(mx - mr * 5, my - mr * 5, mr * 10, mr * 10);
 
-    // звёзды
-    for (const s of STARS) {
+    // звёзды (на узких экранах рисуем реже — меньше нагрузки на телефон)
+    const thin = W < 760;
+    for (let si = 0; si < STARS.length; si++) {
+      if (thin && (si & 1) && !STARS[si].big) continue;
+      const s = STARS[si];
       const a = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t * s.sp + s.ph));
       const x = s.x * W - px * 6 * (0.3 + s.y), y = s.y * H - py * 4 * (0.3 + s.y);
       g.globalAlpha = a * (st >= 2 ? 0.72 : 1);
@@ -353,8 +378,7 @@
         const nx = cxm + n.side * wfOff + Math.sin(life * 7 + n.ph) * ms * (st >= 2 ? 0.12 : 0.08);
         const ny = baseY - ms * 0.12 - life * ms * 0.62;
         g.save(); g.globalAlpha = Math.sin(life * Math.PI) * (st >= 2 ? 0.55 : 0.9); g.translate(nx, ny); g.rotate(Math.sin(life * 5 + n.ph) * (st >= 2 ? 0.6 : 0.25));
-        if (st >= 2) g.filter = 'grayscale(1) brightness(.55)';
-        g.drawImage(note, -ms * 0.05 * n.s, -ms * 0.06 * n.s, ms * 0.1 * n.s, ms * 0.125 * n.s); g.restore();
+        g.drawImage(st >= 2 && IMG.noteDark ? IMG.noteDark : note, -ms * 0.05 * n.s, -ms * 0.06 * n.s, ms * 0.1 * n.s, ms * 0.125 * n.s); g.restore();
       }
       g.globalAlpha = 1;
     }
@@ -363,7 +387,7 @@
     if (!reduced) {
       for (let fi = 0; fi < FIREFLIES.length; fi++) {
         const f = FIREFLIES[fi];
-        if (st >= 2 && fi % 4 === 0) continue;
+        if ((thin && (fi & 1)) || (st >= 2 && fi % 4 === 0)) continue;
         const fx = (f.x + Math.sin(t * f.fx + f.ph) * f.ax) * W - px * 30;
         const fy = (f.y + Math.cos(t * f.fy + f.ph * 1.3) * f.ay) * H - py * 18;
         const a = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t * f.sp * 2.4 + f.ph));
@@ -387,8 +411,7 @@
       const ang = t * (1.3 + vinylBoost * 9 + (st >= 2 ? 0.8 : 0));
       const bob = Math.sin(t * 1.6) * vr * 0.05;
       g.save(); g.translate(vx, vy + bob); g.rotate(ang);
-      if (st >= 2) g.filter = st >= 3 ? 'grayscale(.7) brightness(.6) contrast(1.2)' : 'saturate(.7) brightness(.82)';
-      g.drawImage(vin, -vr, -vr, vr * 2, vr * 2);
+      g.drawImage(st >= 2 && IMG.vinylDark ? IMG.vinylDark : vin, -vr, -vr, vr * 2, vr * 2);
       g.restore();
       if (st >= 2) {
         // трещина на пластинке
@@ -410,30 +433,6 @@
         const dx = d.x * W - px * 8, base = -6, len = (d.len + 0.03 * Math.sin(t * 0.6 + d.ph * 9)) * H;
         g.beginPath(); g.roundRect(dx - d.w, base, d.w * 2, len, d.w); g.fill();
         g.beginPath(); g.arc(dx, base + len, d.w * 1.5, 0, TAU); g.fill();
-      }
-      g.restore();
-    }
-    if (st >= 3 && !free) {
-      // пальцы, тянущиеся снизу по краям
-      g.save(); g.fillStyle = 'rgba(9,7,11,0.92)';
-      const fh = Math.min(H * 0.34, W * 0.3);
-      for (const f of FINGERS) {
-        const sway = Math.sin(t * f.sp + f.ph) * 0.09;
-        g.save(); g.translate(f.x * W - px * 12, H + 8); g.rotate(sway + 0.1);
-        const hh = fh * f.h * 10 * 0.5;
-        g.beginPath(); g.roundRect(-fh * 0.045, -hh, fh * 0.09, hh + 20, fh * 0.045); g.fill();
-        g.beginPath(); g.arc(0, -hh, fh * 0.045, 0, TAU); g.fill();
-        // ноготь-блик
-        g.fillStyle = 'rgba(201,185,159,0.5)'; g.beginPath(); g.ellipse(0, -hh + fh * 0.02, fh * 0.022, fh * 0.034, 0, 0, TAU); g.fill(); g.fillStyle = 'rgba(9,7,11,0.92)';
-        g.restore();
-      }
-      for (let i = 0; i < 4; i++) {
-        const sway = Math.sin(t * 0.5 + i * 1.4) * 0.09;
-        g.save(); g.translate(W - (0.05 + i * 0.055) * W + px * 12, H + 8); g.rotate(-sway - 0.1);
-        const hh = fh * (0.5 + (i % 3) * 0.13);
-        g.beginPath(); g.roundRect(-fh * 0.045, -hh, fh * 0.09, hh + 20, fh * 0.045); g.fill();
-        g.beginPath(); g.arc(0, -hh, fh * 0.045, 0, TAU); g.fill();
-        g.restore();
       }
       g.restore();
     }
@@ -465,15 +464,16 @@
     gl.addColorStop(1, 'rgba(0,0,0,0)');
     g.fillStyle = gl; g.fillRect(0, 0, W, H);
 
-    // кольца-стены колодца с глазами
-    const rings = W < 700 ? 5 : 7;
+    // кольца-стены колодца с глазами (на узких экранах — меньше колец и глаз, чтобы не лагало)
+    const small = W < 700;
+    const rings = small ? 4 : 7;
     for (let k = rings; k >= 1; k--) {
       const rr = R0 * (k / rings);
       g.strokeStyle = '#0b080a'; g.lineWidth = Math.max(7, R0 * 0.04);
       g.beginPath(); g.ellipse(cx, cy, rr, rr * 0.8, 0, 0, TAU); g.stroke();
       g.strokeStyle = free ? 'rgba(150,130,116,0.3)' : 'rgba(138,27,27,0.5)'; g.lineWidth = 2;
       g.beginPath(); g.ellipse(cx, cy, rr * 0.93, rr * 0.745, 0, 0, TAU); g.stroke();
-      const n = 5 + k * 3;
+      const n = small ? 4 + k * 4 : 5 + k * 3;
       for (let i = 0; i < n; i++) {
         const a = (i / n) * TAU + k * 0.42 + t * 0.025 * (k % 2 ? 1 : -1);
         const ex = cx + Math.cos(a) * rr * 0.86, ey = cy + Math.sin(a) * rr * 0.8 * 0.86;
@@ -546,17 +546,6 @@
     }
     g.restore();
 
-    // лаз наверх (вернуться на главную)
-    const ux = W * 0.5, uy = Math.max(56, H * 0.085);
-    g.save();
-    g.fillStyle = free ? 'rgba(201,185,159,0.22)' : 'rgba(181,50,43,0.18)';
-    g.beginPath(); g.ellipse(ux, uy, 62, 24, 0, 0, TAU); g.fill();
-    g.fillStyle = '#0b080a'; g.beginPath(); g.roundRect(ux - 34, uy - 20, 68, 40, 12); g.fill();
-    g.fillStyle = free ? '#c9b99f' : '#3a2a22'; g.beginPath(); g.roundRect(ux - 26, uy - 12, 52, 24, 8); g.fill();
-    g.strokeStyle = '#0b080a'; g.lineWidth = 4;
-    for (let i = -1; i <= 1; i++) { g.beginPath(); g.moveTo(ux - 18 + (i + 1) * 18, uy - 12); g.lineTo(ux - 18 + (i + 1) * 18, uy + 12); g.stroke(); }
-    g.restore();
-
     // пылинки
     g.save();
     for (const d of INK_DUST) {
@@ -576,7 +565,6 @@
     hotspots = [
       { id: 'ink-door', x: cx, y: cy, r: Math.max(46, Rc * 1.5) },
       { id: 'ink-human', x: hx, y: hy - hh * 0.8, r: Math.max(60, hh * 0.5) },
-      { id: 'ink-up', x: ux, y: uy, r: 80 },
     ];
   }
 
@@ -842,6 +830,7 @@
     raf = requestAnimationFrame(frame);
     const t = (now - t0) / 1000;
     const dt = Math.min(0.05, (now - lastT) / 1000 || 0.016);
+    watchPerf(dt);
     lastT = now;
     px = lerp(px, tx, 0.06); py = lerp(py, ty, 0.06);
     hotspots.length = 0;
@@ -856,13 +845,23 @@
     if (vinylBoost > 0) vinylBoost = Math.max(0, vinylBoost - dt * 0.9);
   }
 
+  let dprCap = 0; // 0 — авто: на узких/тач-экранах рисуем в 1.5x, на десктопе 2x
   function resize() {
     if (!canvas) return;
-    dpr = Math.min(2, window.devicePixelRatio || 1);
     W = window.innerWidth; H = window.innerHeight;
+    const touch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
+    const cap = dprCap || ((W < 760 || touch) ? 1.5 : 2);
+    dpr = Math.min(cap, window.devicePixelRatio || 1);
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
     canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  // адаптивное качество: если кадры стабильно тяжёлые — снижаем разрешение canvas до 1x (один раз)
+  let slowAcc = 0, slowN = 0;
+  function watchPerf(dt) {
+    if (dprCap > 0 || dpr <= 1) return;
+    if (dt > 0.036) { slowAcc += dt; slowN++; } else if (slowN > 0) { slowN--; slowAcc = Math.max(0, slowAcc - 0.016); }
+    if (slowN >= 40 && slowAcc / slowN > 0.038) { dprCap = 1; slowN = 0; slowAcc = 0; resize(); }
   }
 
   function init(cv) {

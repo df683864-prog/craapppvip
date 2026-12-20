@@ -368,12 +368,81 @@ body.is-dark .chapter-nav .btn-pill--ghost:hover { background: var(--ink-text); 
 @keyframes releasePulse { from { transform: scale(.9); opacity: .65; } to { transform: scale(1.08); opacity: 1; } }
 .capture-release__text { margin: 0; max-width: 60rem; font-size: clamp(2.2rem, 4.6vw, 4rem); font-weight: 900; font-style: italic; letter-spacing: -.02em; line-height: 1.1; color: #f6e8d2; text-shadow: 0 0 24px rgba(181, 50, 43, .6); min-height: 1.2em; }
 
+/* ---------- Кнопка «обычная версия» в футере + «наверх» в колодце ---------- */
+.app-footer__reset {
+  display: inline-flex; align-items: center; gap: .5rem; padding: .45rem 1.3rem; margin-right: .9rem;
+  border-radius: 10rem; border: 2px solid currentColor; background: rgba(255, 246, 240, .72);
+  color: var(--ink); font-family: inherit; font-size: 1.2rem; font-weight: 800; letter-spacing: .03em;
+  cursor: pointer; vertical-align: middle;
+  transition: transform .2s cubic-bezier(.34, 1.56, .64, 1), background-color .2s, color .2s, border-color .2s;
+}
+.app-footer__reset[hidden] { display: none; }
+.app-footer__reset:hover { transform: translateY(-2px) rotate(-1.5deg); background: var(--yellow); color: var(--ink); }
+.app-footer__reset::before { content: "↺"; font-size: 1.5rem; line-height: 1; font-weight: 900; }
+body[data-page="home"] .app-footer__reset, body[data-page="chapter"] .app-footer__reset { color: var(--cream); background: rgba(23, 23, 23, .42); border-color: rgba(254, 236, 227, .6); }
+body[data-page="home"] .app-footer__reset:hover, body[data-page="chapter"] .app-footer__reset:hover { color: var(--ink); background: var(--yellow); border-color: var(--ink); }
+body.is-dark .app-footer__reset, body[data-page="ink"] .app-footer__reset, body[data-page="capture"] .app-footer__reset {
+  color: var(--ink-text); background: rgba(12, 8, 13, .66); border-color: rgba(201, 185, 159, .55);
+}
+body.is-dark .app-footer__reset:hover, body[data-page="ink"] .app-footer__reset:hover, body[data-page="capture"] .app-footer__reset:hover {
+  color: #171017; background: var(--ink-text); border-color: var(--ink-text);
+}
+html.is-freed .app-footer__reset { border-color: var(--ink-bloodL); box-shadow: 0 0 14px rgba(181, 50, 43, .35); }
+
+.home__button-container--ink { display: flex; align-items: center; gap: 1.2rem; }
+.ink__up {
+  flex: none; padding: 1rem 1.8rem 1.1rem; border-radius: 4.2rem; cursor: pointer;
+  border: 2px solid rgba(201, 185, 159, .7); background: rgba(12, 8, 13, .72); color: var(--ink-text);
+  font-size: 1.6rem; font-weight: 800; font-style: italic; letter-spacing: .01em; line-height: 1.2; white-space: nowrap;
+  box-shadow: 0 .5rem 0 rgba(0, 0, 0, .55);
+  transition: transform .2s cubic-bezier(.34, 1.56, .64, 1), background-color .2s, color .2s, border-color .2s;
+}
+.ink__up:hover { transform: translateY(-2px) rotate(-1.5deg); background: var(--ink-text); color: #171017; border-color: var(--ink-text); }
+.ink__up:active { transform: translateY(1px) scale(.97); }
+.ink__up:focus-visible, .app-footer__reset:focus-visible { outline: 3px solid var(--yellow); outline-offset: 3px; }
+.page-ink--freed .home__button--ink { box-shadow: 0 0 0 2.5px #c9b99f, 0 .6rem 0 rgba(0, 0, 0, .6) !important; }
+
 /* ---------- Адаптив ---------- */
 @media (max-width: 700px) {
   .capture-card { padding: 2.6rem 2rem; border-radius: 2.6rem; }
   .capture-q { padding: 1.4rem 1.4rem 1.4rem 3.4rem; }
   .chapters__warn { font-size: 1rem; letter-spacing: .1em; }
   .page-about--dark .about-art__mascot { width: 24rem; }
+  .about-hero__title { font-size: 2.9rem; line-height: 1.04; }
+  .about-hero__wish { font-size: 1.4rem; max-width: 92vw; white-space: normal; line-height: 1.35; }
+  body.is-dark .team-card { height: 42rem; }
+  body.is-dark .team-card__text { font-size: 1.4rem; }
+  /* низ экрана на телефоне: фуллскрин+сюрприз слева, справа — «обычная версия» и «правовая» столбиком, без наложений */
+  .app-footer { right: .9rem; bottom: 1rem; font-size: 1rem; display: flex; flex-direction: column; align-items: flex-end; gap: .35rem; z-index: 13; line-height: 1.25; }
+  .app-footer__reset { margin-right: 0; padding: .38rem .9rem; font-size: 1.05rem; }
+  /* тост на главной — выше кнопки «читать», чтобы не перекрывать её */
+  body[data-page="home"] .toast, body[data-page="ink"] .toast { bottom: 22rem; font-size: 1.3rem; padding: .8rem 1.5rem; }
+  .home__button-container--ink { bottom: 15.5%; gap: .8rem; width: 92vw; justify-content: center; }
+  .home__button-container--ink .home__button { font-size: 2.1rem; padding: .8rem 1.6rem .9rem; }
+  .ink__up { padding: .9rem 1.2rem 1rem; font-size: 1.3rem; }
+  .page-ink .home__say { bottom: 27%; }
+  /* герой обложек/кадров в тёмных главах: панели на телефоне по одной в ряд, чтобы кадры не были крошечными */
+  body.is-dark .panel.panel--c4, body.is-dark .panel.panel--c6 { grid-column: span 6; }
+  .chapter-say { bottom: 6.6rem; }
+  body.is-dark .chapter-say { bottom: 7.6rem; }
+}
+@media (max-width: 420px) {
+  body.is-dark .surprise-btn { left: 5.4rem; padding: 0 .8rem 0 .5rem; font-size: .95rem; }
+  .app-footer { font-size: .95rem; }
+  .app-footer__reset { font-size: .95rem; padding: .34rem .7rem; }
+}
+/* Экономия батареи/плавность: на тач-устройствах не крутим тяжёлое зерно и не размываем фон под кнопками */
+@media (hover: none) and (pointer: coarse) {
+  body::before { animation: none; }
+  html[data-ink="4"] body::after { animation: none; }
+  html[data-ink="4"] .home__tag b { animation: none; }
+  body.is-glitch #app { animation: none; }
+  .sound-toggle, .concert__caption, .chapter-done { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+  .sound-toggle, .sound-toggle.is-off { background: rgba(20, 16, 22, .82); }
+  body:not([data-page="home"]):not([data-page="chapter"]):not(.is-dark) .sound-toggle { background: rgba(255, 246, 240, .92); color: var(--ink); }
+  body.is-dark .sound-toggle, body[data-page="ink"] .sound-toggle, body[data-page="capture"] .sound-toggle { background: rgba(12, 8, 13, .88); color: var(--ink-text); }
+  .concert__caption { background: rgba(23, 23, 23, .92); }
+  .chapter-done { background: rgba(23, 23, 23, .86); }
 }
 @media (prefers-reduced-motion: reduce) {
   body::before { animation: none; }

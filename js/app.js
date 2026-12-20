@@ -26,21 +26,19 @@
   let leavingToInk = false;
 
   // ---------- ТЁМНОЕ СОСТОЯНИЕ (лопнувшие шары, стадия, «вернуть имя») ----------
+  // Состояние живёт только до перезагрузки страницы: после F5 сайт снова показывает обычную светлую версию.
+  // Внутри одной сессии (переходы по #/…) лопнувшие шары не возвращаются.
   const ink = { popped: [false, false, false, false], stage: 0, freed: false };
   function loadInk() {
-    try {
-      const s = JSON.parse(localStorage.getItem(INK_KEY) || 'null');
-      if (s && typeof s === 'object') {
-        ink.popped = [0, 1, 2, 3].map((k) => !!(s.popped && s.popped[k]));
-        const c = ink.popped.filter(Boolean).length;
-        let st = Math.max(c, Math.min(4, s.stage | 0));
-        if (c < 4) st = c;
-        ink.stage = st;
-        ink.freed = !!s.freed && c >= 4;
-      }
-    } catch (e) {}
+    // чистим старый ключ от прошлых версий, где тьма сохранялась между перезагрузками
+    try { localStorage.removeItem(INK_KEY); } catch (e) {}
   }
-  function saveInk() { try { localStorage.setItem(INK_KEY, JSON.stringify(ink)); } catch (e) {} }
+  function saveInk() { /* намеренно не сохраняем между перезагрузками */ }
+  function updateResetBtn() {
+    const btn = $('#resetInkBtn');
+    if (!btn) return;
+    btn.hidden = ink.stage < 1;
+  }
   function applyInkDom() {
     const st = ink.stage;
     document.documentElement.dataset.ink = String(st);
@@ -49,8 +47,27 @@
     const tc = document.querySelector('meta[name="theme-color"]');
     if (tc) tc.setAttribute('content', st >= 4 ? '#0a0812' : '#fff6f0');
     if (window.Sound && Sound.setDarkLevel) Sound.setDarkLevel(st);
+    updateResetBtn();
   }
   const isDarkWorld = () => ink.stage >= 4;
+
+  // «Обычная версия»: сразу вернуть светлый том I (шары снова на месте).
+  // После перезагрузки страницы она появляется сама, без кнопки.
+  function doResetInk() {
+    ink.popped = [false, false, false, false];
+    ink.stage = 0;
+    ink.freed = false;
+    document.body.classList.remove('is-dark', 'is-dark-pre', 'is-pop-final', 'is-glitch', 'is-chapter-done', 'is-hot');
+    applyInkDom();
+    if (window.Scenes) Scenes.setInkState(ink);
+    routeKey = '';
+    const h = location.hash;
+    if (h === '#/ink' || h === '#/capture' || /^#\/chapter\//.test(h)) {
+      // из тёмных экранов и тёмных глав возвращаемся на главную, где снова видны шары
+      location.hash = '#/';
+    }
+    render(true);
+  }
 
   // ---------- УТИЛИТЫ ----------
   function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
@@ -118,7 +135,8 @@
   // ---------- ПРЕЛОАДЕР ----------
   function preloadAssets(onProgress) {
     const urls = [];
-    for (let i = 1; i <= 19; i++) urls.push(P + 'p' + String(i).padStart(2, '0') + '.webp');
+    // в тёмном мире фотографии старого тома не нужны — не тратим трафик и время загрузки
+    if (!isDarkWorld()) for (let i = 1; i <= 19; i++) urls.push(P + 'p' + String(i).padStart(2, '0') + '.webp');
     ['mascot-idle.webp', 'mascot-happy.webp', 'mascot-bark.webp', 'mascot-head.webp', 'cover-1.webp', 'cover-2.webp', 'cover-3.webp', 'cover-4.webp', 'cover-5.webp',
       'city.webp', 'hills.webp', 'moon.webp', 'clouds.webp', 'woofer.webp', 'vinyl.webp', 'note.webp', 'platform.webp', 'star.webp', 'sparkle.webp', 'bone.webp', 'paw.webp', 'heart.webp',
       'balloon-red.webp', 'balloon-yellow.webp', 'balloon-pink.webp', 'balloon-mint.webp',
@@ -487,8 +505,9 @@
         '<div class="home__tag"><b>том II · обратная сторона</b></div>' +
         '<div class="home__wish">' + (freed ? 'оно отпустило тебя. почти. колодец закрыт, но лестница осталась' : 'все четыре шара лопнули. под городом открылась лестница, которой раньше не было') + '</div>' +
         '<div class="home__say ink__say" id="inkSay" aria-live="polite"></div>' +
-        '<div class="home__tip"><span class="tip-paw tip-paw--ink">✦</span><span>нажми на дверь внизу колодца — или на человека слева. он ещё дышит</span></div>' +
-        '<div class="home__button-container">' +
+        '<div class="home__tip"><span class="tip-paw tip-paw--ink">✦</span><span>нажми на красную дверь внизу колодца — или на человека слева. он ещё дышит</span></div>' +
+        '<div class="home__button-container home__button-container--ink">' +
+          '<button class="ink__up" id="inkUp" type="button">↑ наверх</button>' +
           '<button class="home__button home__button--ink" id="inkDown" type="button">' + (freed ? 'спуститься снова' : 'спуститься') + '</button>' +
         '</div>' +
       '</div>' +
@@ -496,6 +515,11 @@
     const down = $('#inkDown');
     down.addEventListener('click', () => { Sound.play('click'); Sound.play('whoosh', { dir: -1 }); location.hash = '#/chapters'; });
     down.addEventListener('pointerenter', () => Sound.play('hover'));
+    const up = $('#inkUp');
+    if (up) {
+      up.addEventListener('click', () => { Sound.play('click'); Sound.play('whoosh', { dir: 1 }); location.hash = '#/'; });
+      up.addEventListener('pointerenter', () => Sound.play('hover'));
+    }
     setTimeout(() => { if (pageName === 'ink') homeSay(freed ? 'Ты назвала имя вслух. Оно отпустило — но лестница всё ещё здесь, и она помнит твои шаги.' : 'Четыре шара. Четыре шва. Внизу колодца горит красная дверь, и она уже открыта.'); }, 1100);
   }
 
@@ -505,7 +529,7 @@
     const cards = list.map((c, i) =>
       '<a class="chapter-card' + (dark ? ' chapter-card--dark' : '') + '" href="#/chapter/' + c.id + '" style="--i:' + i + ';--tint:' + c.tint + '">' +
         '<span class="chapter-card__num">' + c.num + '</span>' +
-        '<span class="chapter-card__cover"><img src="' + c.cover + '" alt="Обложка главы ' + c.num + '" draggable="false"></span>' +
+        '<span class="chapter-card__cover"><img src="' + c.cover + '" alt="Обложка главы ' + c.num + '" draggable="false" decoding="async"></span>' +
         '<span class="chapter-card__texts">' +
           '<span class="chapter-card__title">' + esc(c.title) + '</span>' +
           '<span class="chapter-card__sub">' + esc(c.sub) + '</span>' +
@@ -519,7 +543,7 @@
       '<div class="page page-chapters' + (dark ? ' page-chapters--dark' : '') + '">' +
         '<div class="chapters__inner">' +
           '<div class="chapters__head">' +
-            (dark ? '<div class="chapters__warn">том II · обратная сторона плёнки · читать по порядку, не мигая</div>' : '') +
+            (dark ? '<div class="chapters__warn">том II · обратная сторона плёнки · читать по порядку, не моргая</div>' : '') +
             '<h1 class="chapters__title">' + (dark ? 'главы <em>II</em>' : 'главы') + '</h1>' +
             '<p class="chapters__lead">' + (dark
               ? 'Пять глав, которые начались после того, как лопнули шары. Фотографий больше нет — только то, что проявилось. Нажимай на кадры: оно озвучит каждый.'
@@ -728,7 +752,7 @@
               '<p>Звуки природы, лай и фоновая мелодия звучат прямо в браузере (Web Audio API). В сюрпризе на главной звучит песня «Пончик». Шрифт Libre Franklin распространяется по лицензии SIL Open Font License.</p>' +
               '<p>Если вы считаете, что какой-то материал нарушает ваши права, — напишите нам, и он будет заменён или удалён.</p>') +
           '<div class="legal-actions">' +
-            '<button class="btn-pill ' + (dark ? 'btn-pill--blood' : 'btn-pill--accent') + '" id="legalBack" type="button">' + (dark ? 'я не мигала' : 'понятно') + '</button>' +
+            '<button class="btn-pill ' + (dark ? 'btn-pill--blood' : 'btn-pill--accent') + '" id="legalBack" type="button">' + (dark ? 'я не моргала' : 'понятно') + '</button>' +
             '<button class="btn-pill btn-pill--ghost legal-admin-btn" id="legalAdmin" type="button">для создателя</button>' +
           '</div>' +
         '</div>' +
@@ -765,7 +789,7 @@
           '<form id="captureForm" novalidate>' +
             '<label class="capture-label" for="captureName">твоё имя</label>' +
             '<input id="captureName" class="capture-input" type="text" autocomplete="off" maxlength="40" placeholder="напиши сюда…">' +
-            '<label class="capture-check"><input type="checkbox" data-req> я не мигала, пока читала</label>' +
+            '<label class="capture-check"><input type="checkbox" data-req> я не моргала, пока читала</label>' +
             '<label class="capture-check"><input type="checkbox" data-req> я лопнула все четыре шара</label>' +
             '<label class="capture-check"><input type="checkbox" data-req> я понимаю, что прежним он уже не станет</label>' +
             '<button class="btn-pill btn-pill--blood capture-submit" id="captureSubmit" type="submit">произнести имя</button>' +
@@ -959,6 +983,17 @@
   const surpriseBtn = $('#surpriseBtn');
   if (surpriseBtn) surpriseBtn.addEventListener('click', () => { Sound.play('click'); openSurprise(); });
 
+  // «обычная версия» в футере: возвращает светлый том I и сохраняет это в localStorage
+  const resetInkBtn = $('#resetInkBtn');
+  if (resetInkBtn) resetInkBtn.addEventListener('click', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    if (ink.stage < 1) return;
+    Sound.unlock();
+    doResetInk();
+    Sound.play('pop'); Sound.play('sparkle', { base: 1175 });
+    showToast('обычная версия вернулась. шары снова на месте');
+  });
+
   // ---------- РОУТЕР ----------
   function setHeader(nav, page) {
     $$('.app-header__link').forEach((a) => {
@@ -1017,7 +1052,7 @@
   // клики по сцене (главная и колодец)
   document.addEventListener('click', (e) => {
     if ((pageName !== 'home' && pageName !== 'ink') || concertActive || leavingToInk) return;
-    if (e.target.closest('a,button,input,label,.app-header,.sound-toggle,.fullscreen,.surprise-btn,.app-footer,.surprise,.concert,.capture-card')) return;
+    if (e.target.closest('a,button,input,label,.app-header,.sound-toggle,.fullscreen,.surprise-btn,.app-footer,.home__button-container,.surprise,.concert,.capture-card')) return;
     const h = Scenes.hit(e.clientX, e.clientY);
     if (h) { onHotspot(h, e.clientX, e.clientY); }
     else if (pageName === 'ink' || ink.stage >= 1) { spawnDropAt(e.clientX, e.clientY, 4); Sound.play(ink.stage >= 2 ? 'glitch' : 'hover', { gain: 0.05 }); }
@@ -1077,7 +1112,7 @@
     render, get route() { return routeKey; }, get page() { return pageName; }, get concert() { return concertActive; },
     openSurprise, closeSurprise, startConcert, endConcert,
     get ink() { return { stage: ink.stage, freed: ink.freed, popped: ink.popped.slice() }; },
-    // отладка/тесты: сбросить тёмную сторону
-    resetInk() { ink.popped = [false, false, false, false]; ink.stage = 0; ink.freed = false; saveInk(); applyInkDom(); Scenes.setInkState(ink); },
+    // отладка/тесты и кнопка «обычная версия»: сбросить тёмную сторону (переживает перезагрузку)
+    resetInk: doResetInk,
   };
 })();
