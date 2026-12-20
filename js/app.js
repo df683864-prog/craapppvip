@@ -198,7 +198,7 @@
   // ---------- ЭФФЕКТЫ ----------
   const HOME_LINES = [
     'Гав! Я Пончик. Загляни в главы — там всё самое вкусное!',
-    'Кликай по шарам — они не обидятся.',
+    'Мои лучшие кадры — в главах. Загляни!',
     'Пластинка крутится — музыка играет. Магия!',
     'Гав-гав! А ты уже видел главу про блины?',
     'Колонки басовитые, я проверял.',
@@ -471,19 +471,14 @@
       '<div id="fxLayer" class="fx-layer" aria-hidden="true"></div>';
     const read = $('#readBtn');
     read.addEventListener('click', () => {
-      if (ink.stage === 0) {
-        Sound.play('locked');
-        showToast('сначала лопни все шары — их четыре. он просил');
-        document.body.classList.remove('is-nudge'); void document.body.offsetWidth; document.body.classList.add('is-nudge');
+      if (isDarkWorld()) {
+        Sound.play('click'); Sound.play('whisper');
+        location.hash = '#/ink';
         return;
       }
-      if (!isDarkWorld()) {
-        Sound.play('locked');
-        showToast('осталось шаров: ' + Scenes.remaining + '. лопни их все');
-        return;
-      }
-      Sound.play('click'); Sound.play('whisper');
-      location.hash = '#/ink';
+      // первая версия (том I) читается сразу — шары лопать не нужно
+      Sound.play('click');
+      location.hash = '#/chapters';
     });
     read.addEventListener('pointerenter', () => Sound.play('hover'));
     const con = $('#concert');
