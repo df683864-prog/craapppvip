@@ -8,6 +8,20 @@
   <title>ФотоМания — интерактивный комикс</title>
   <link rel="icon" href="assets/gen/mascot-head.webp" type="image/webp">
   <link rel="stylesheet" href="css/style.css?v=20261219j">
+  <link rel="stylesheet" href="css/dark.css?v=20261220a">
+  <script>
+    // раннее применение тёмной стадии (том II), чтобы не было вспышки светлого фона
+    (function () {
+      try {
+        var s = JSON.parse(localStorage.getItem('fotomania_ink_v1') || 'null') || {};
+        var p = [0, 1, 2, 3].filter(function (k) { return s.popped && s.popped[k]; }).length;
+        var st = Math.max(p, Math.min(4, s.stage | 0));
+        if (p < 4) st = p;
+        document.documentElement.dataset.ink = String(st);
+        if (st >= 4) { document.documentElement.classList.add('is-ink'); if (s.freed) document.documentElement.classList.add('is-freed'); }
+      } catch (e) { document.documentElement.dataset.ink = '0'; }
+    })();
+  </script>
 </head>
 <body class="is-loading" data-page="home" data-scene="home">
 
@@ -103,10 +117,11 @@
   <!-- Всплывающие стикеры и конфетти -->
   <div id="fxLayer" class="fx-layer" aria-hidden="true"></div>
 
-  <script src="js/audio.js?v=20261219j"></script>
-  <script src="js/scenes.js?v=20261219j"></script>
-  <script src="js/chapters.js?v=20261219j"></script>
+  <script src="js/audio.js?v=20261220a"></script>
+  <script src="js/scenes.js?v=20261220a"></script>
+  <script src="js/chapters.js?v=20261220a"></script>
+  <script src="js/dark.js?v=20261220a"></script>
   <script src="js/analytics.js?v=20261219j"></script>
-  <script src="js/app.js?v=20261219j"></script>
+  <script src="js/app.js?v=20261220a"></script>
 </body>
 </html>

@@ -386,7 +386,57 @@
     });
   }
 
+  // ---------- ТЁМНАЯ СТОРОНА: швы, шёпот, трещины (том II) ----------
+  function tear(opt) {
+    const o = opt || {};
+    noiseBurst({ dur: 0.55, gain: 0.26, type: 'bandpass', f0: 2600, f1: 420, q: 1.4, pan: o.pan || 0, rev: 0.25 });
+    tone({ type: 'sawtooth', f0: 190, f1: 58, dur: 0.5, gain: 0.09, rev: 0.2 });
+    noiseBurst({ dur: 0.32, gain: 0.11, type: 'highpass', f0: 1800, q: 0.7, delay: 0.12 });
+    noiseBurst({ dur: 0.12, gain: 0.09, type: 'bandpass', f0: 900, f1: 300, q: 2, delay: 0.34 });
+  }
+  function whisper(opt) {
+    const o = opt || {};
+    const dest = o.dest || sfxBus;
+    for (let i = 0; i < 4; i++) {
+      noiseBurst({ dur: 0.14 + Math.random() * 0.08, gain: 0.055, type: 'bandpass', f0: rnd(2600, 4200), f1: rnd(1100, 1900), q: 6, pan: rnd(-0.75, 0.75), delay: i * 0.16, rev: 0.45, dest });
+    }
+  }
+  function breath(opt) {
+    const o = opt || {};
+    noiseBurst({ dur: 1.1, gain: 0.11, type: 'bandpass', f0: 460, f1: 900, q: 0.9, attack: 0.45, rev: 0.35, dest: o.dest || sfxBus });
+    noiseBurst({ dur: 0.7, gain: 0.07, type: 'bandpass', f0: 800, f1: 380, q: 0.9, attack: 0.2, delay: 0.9, rev: 0.3, dest: o.dest || sfxBus });
+  }
+  function sting(opt) {
+    const o = opt || {};
+    tone({ type: 'sawtooth', f0: 73, f1: 49, dur: 1.1, gain: 0.2, rev: 0.55, dest: o.dest || sfxBus });
+    tone({ type: 'sawtooth', f0: 77.8, f1: 52, dur: 1.0, gain: 0.14, rev: 0.55, delay: 0.03, dest: o.dest || sfxBus });
+    tone({ type: 'triangle', f0: 1108, f1: 466, dur: 0.5, gain: 0.05, rev: 0.6, delay: 0.05, dest: o.dest || sfxBus });
+    noiseBurst({ dur: 0.5, gain: 0.08, type: 'highpass', f0: 5200, q: 0.7, delay: 0.02, dest: o.dest || sfxBus });
+  }
+  function glitch(opt) {
+    noiseBurst({ dur: 0.06, gain: 0.13, type: 'bandpass', f0: rnd(600, 3200), q: 6 });
+    tone({ type: 'square', f0: rnd(90, 300), f1: rnd(40, 120), dur: 0.07, gain: 0.07, delay: 0.03 });
+  }
+  function knock(opt) {
+    const o = opt || {};
+    const d = o.delay || 0;
+    [0, 0.34, 0.68].forEach((dd, i) => {
+      tone({ type: 'sine', f0: 118 - i * 6, f1: 48, dur: 0.2, gain: 0.32 - i * 0.04, delay: d + dd, rev: 0.35 });
+      noiseBurst({ dur: 0.05, gain: 0.1, type: 'lowpass', f0: 620, delay: d + dd, rev: 0.2 });
+    });
+  }
+  function dripSfx(opt) {
+    const o = opt || {};
+    tone({ type: 'sine', f0: rnd(900, 1300), f1: rnd(360, 520), dur: 0.11, gain: 0.07, rev: 0.55, dest: o.dest || sfxBus, pan: o.pan || rnd(-0.6, 0.6) });
+  }
+  function laugh(opt) {
+    // тихая шкатулка, съехавшая на полтона
+    const seq = [[392, 0], [440, 0.16], [392, 0.32], [349, 0.5], [330, 0.7], [311, 0.92]];
+    seq.forEach(([f, d], i) => { tone({ type: 'triangle', f0: f * (i > 2 ? 0.94 : 1), dur: 0.42, gain: 0.07, delay: d, rev: 0.5 }); tone({ type: 'sine', f0: f * 2.02, dur: 0.22, gain: 0.025, delay: d }); });
+  }
+
   const SFX = {
+    tear: tear, whisper: whisper, breath: breath, sting: sting, glitch: glitch, knock: knock, drip: dripSfx, laugh: laugh,
     bark: barkOne, bark2: barkDouble, puppy: barkPuppy, woof: barkOne,
     growl: growl, whine: whine, whimper: whimper,
     meow: meow, purr: purr, squeak: squeak, crunch: crunch, chomp: chomp, munch: munch,
@@ -560,7 +610,17 @@
     ch4: { wind: [0.03, 480, 0.6, 0.08], musicbox: [5, 8.5], squeak: [4, 8], groove: 0.5 },
     ch5: { wind: [0.05, 400, 0.7, 0.07], cricket: [0.3, 0.6], owl: [14, 24], pad: 0.7, vinyl: 0.5, groove: 0.44 },
     legal: { wind: [0.04, 460, 0.7, 0.08], cricket: [0.4, 0.8], distant: [8, 15], groove: 0.42 },
+    // ---- тёмная сторона плёнки ----
+    'dark-home': { dark: { heart: [0.95, 1.3], whisper: [4, 9], drip: [3, 7], pad: 0.55 } },
+    'dark-chapters': { dark: { heart: [1.4, 2.0], whisper: [5, 10], drip: [2, 5], pad: 0.45 } },
+    'dark-ink': { dark: { heart: [1.1, 1.5], whisper: [6, 12], drip: [1.1, 2.6], pad: 0.55 } },
+    'dark-night': { dark: { heart: [1.0, 1.4], whisper: [5, 9], drip: [2, 4], pad: 0.5 } },
+    'dark-chitin': { dark: { heart: [0.85, 1.15], whisper: [5, 10], click: [0.6, 2.2], pad: 0.6 } },
+    'dark-red': { dark: { heart: [1.3, 1.8], whisper: [3.5, 7], drip: [1.6, 3.2], pad: 0.42, hum: 1 } },
+    'dark-gaze': { dark: { heart: [0.72, 0.95], whisper: [3, 6], click: [0.8, 2.2], pad: 0.62 } },
   };
+
+  let darkLevel = 0;
 
   function startAmbient(name) {
     stopAmbient();
@@ -583,6 +643,54 @@
       h = setTimeout(run, rnd(min, max) * 1000 * 0.55);
       timers.push(h);
     };
+    if (cfg.dark) {
+      const dk = cfg.dark;
+      stops.push(windLayer(root, 0.07, 140, 0.7, 0.05));
+      stops.push(windLayer(root, 0.02, 2300, 2.2, 0.11));
+      // диссонирующий низкий пэд (ля + си-бемоль + ми) с медленным биением
+      const padGain = ctx.createGain(); padGain.gain.value = 0.0001; padGain.connect(root);
+      padGain.gain.linearRampToValueAtTime(0.055 * (dk.pad || 0.5), t0 + 2.2);
+      [55, 58.27, 82.41, 110.4].forEach((f, i) => {
+        const o = ctx.createOscillator(); o.type = i === 3 ? 'triangle' : 'sawtooth'; o.frequency.value = f;
+        const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 220 + i * 34; lp.Q.value = 3;
+        const g = ctx.createGain(); g.gain.value = 0.26 - i * 0.03;
+        const lfo = ctx.createOscillator(); lfo.frequency.value = 0.07 + i * 0.037; const lg = ctx.createGain(); lg.gain.value = 0.1; lfo.connect(lg); lg.connect(g.gain);
+        o.connect(lp); lp.connect(g); g.connect(padGain); o.start(); lfo.start();
+        stops.push(() => { try { o.stop(); lfo.stop(); } catch (e) {} });
+      });
+      if (dk.hum) {
+        const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = 100;
+        const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 200; bp.Q.value = 2;
+        const g = ctx.createGain(); g.gain.value = 0.022; o.connect(bp); bp.connect(g); g.connect(root); o.start();
+        stops.push(() => { try { o.stop(); } catch (e) {} });
+      }
+      // сердцебиение: с каждым уровнем темноты чаще и громче
+      const lvl = Math.max(0, Math.min(4, darkLevel));
+      const beatGain = 0.7 + 0.08 * lvl;
+      const beatLoop = () => {
+        if (!alive) return;
+        tone({ type: 'sine', f0: 78, f1: 36, dur: 0.24, gain: 0.2 * beatGain, dest: root, rev: 0.25 });
+        timers.push(setTimeout(() => { if (alive) tone({ type: 'sine', f0: 62, f1: 32, dur: 0.2, gain: 0.13 * beatGain, dest: root, rev: 0.2 }); }, 190));
+        timers.push(setTimeout(beatLoop, (rnd(dk.heart[0], dk.heart[1]) * 1000) / (0.78 + 0.09 * lvl)));
+      };
+      timers.push(setTimeout(beatLoop, 900));
+      if (dk.whisper) every(dk.whisper[0], dk.whisper[1], () => whisper({ dest: root }));
+      if (dk.drip) every(dk.drip[0], dk.drip[1], () => dripSfx({ dest: root }));
+      if (dk.click) every(dk.click[0], dk.click[1], () => {
+        noiseBurst({ dur: 0.03, gain: 0.05, type: 'bandpass', f0: rnd(1800, 4200), q: 6, pan: rnd(-0.6, 0.6), dest: root, rev: 0.3 });
+        timers.push(setTimeout(() => { if (alive) noiseBurst({ dur: 0.025, gain: 0.04, type: 'bandpass', f0: rnd(1500, 3800), q: 6, pan: rnd(-0.6, 0.6), dest: root, rev: 0.3 }); }, 70));
+      });
+      amb = {
+        name,
+        stop() {
+          alive = false;
+          timers.forEach(clearTimeout);
+          try { const t = ctx.currentTime; root.gain.cancelScheduledValues(t); root.gain.setTargetAtTime(0.0001, t, 0.25); } catch (e) {}
+          setTimeout(() => { stops.forEach((s) => { try { s(); } catch (e) {} }); try { root.disconnect(); } catch (e) {} }, 1200);
+        },
+      };
+      return;
+    }
     if (cfg.wind) stops.push(windLayer(root, cfg.wind[0], cfg.wind[1], cfg.wind[2], cfg.wind[3]));
     if (cfg.wind2) stops.push(windLayer(root, cfg.wind2[0], cfg.wind2[1], cfg.wind2[2], cfg.wind2[3]));
     if (cfg.vinyl) stops.push(vinyl(root, 0.05 * cfg.vinyl));
@@ -740,6 +848,7 @@
 
   window.Sound = {
     unlock, setScene, play, toggle, setOn, isOn: readOn, playSong, stopSong, stopEverything,
+    setDarkLevel(v) { darkLevel = Math.max(0, Math.min(4, v | 0)); },
     get ctx() { return ctx; },
     get scene() { return scene; },
     get hasAmbient() { return !!amb; },

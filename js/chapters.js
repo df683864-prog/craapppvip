@@ -72,9 +72,11 @@
     return ar > 1.18 ? 'panel--wide' : ar < 0.82 ? 'panel--tall' : 'panel--sq';
   }
 
-  function render(root, id) {
-    const ch = window.CHAPTERS.find((c) => c.id === id);
+  function render(root, id, dark) {
+    const list = dark ? (window.DARK_CHAPTERS || []) : window.CHAPTERS;
+    const ch = list.find((c) => c.id === id) || list[0];
     if (!ch) return false;
+    const D = 'assets/dark/';
     document.body.classList.remove('is-chapter-done');
     Sound.setScene(ch.amb);
     root.style.setProperty('--tint', ch.tint);
@@ -82,6 +84,8 @@
     const total = ch.panels.length;
     const clicked = new Set();
     let sayTimer = null;
+    const doneTitle = dark ? 'Глава закрыта' : 'Глава пройдена!';
+    const doneText = dark ? (ch.epilogue || '') : (ch.id < list.length ? 'Пончик уже несётся в следующую главу.' : 'Это была последняя глава. Пончик доволен и идёт спать.');
 
     root.innerHTML =
       '<div class="chapter-view" data-ch="' + ch.id + '">' +
@@ -93,7 +97,7 @@
             '<span class="chapter-sub">' + esc(ch.sub) + ' · ' + ch.time + '</span>' +
           '</div>' +
           '<div class="chapter-progress" aria-live="polite">' +
-            '<span class="chapter-progress-text">кадров открыто: <b>0</b> / ' + total + '</span>' +
+            '<span class="chapter-progress-text">' + (dark ? 'кадров проявлено: ' : 'кадров открыто: ') + '<b>0</b> / ' + total + '</span>' +
             '<div class="chapter-progress-bar"><i></i></div>' +
           '</div>' +
         '</div>' +
@@ -112,20 +116,21 @@
         '<div class="chapter-say" aria-live="polite"><span class="chapter-say-text"></span></div>' +
         '<div class="chapter-done" hidden>' +
           '<div class="chapter-done-card">' +
-            '<img class="chapter-done-mascot" src="' + G + 'mascot-happy.webp" alt="">' +
-            '<img class="chapter-done-sticker" src="' + G + 'sticker-gav.webp" alt="Гав!">' +
-            '<h3>Глава пройдена!</h3>' +
-            '<p>' + (ch.id < window.CHAPTERS.length ? 'Пончик уже несётся в следующую главу.' : 'Это была последняя глава. Пончик доволен и идёт спать.') + '</p>' +
+            '<img class="chapter-done-mascot" src="' + (dark ? D + 'head.svg' : G + 'mascot-happy.webp') + '" alt="">' +
+            '<img class="chapter-done-sticker" src="' + G + (dark ? 'sticker-ah.webp' : 'sticker-gav.webp') + '" alt="">' +
+            '<h3>' + doneTitle + '</h3>' +
+            '<p>' + esc(doneText) + '</p>' +
             '<div class="chapter-done-btns">' +
               '<a class="btn-pill" href="#/chapters">к списку глав</a>' +
-              (ch.id < window.CHAPTERS.length ? '<a class="btn-pill btn-pill--accent" href="#/chapter/' + (ch.id + 1) + '">следующая глава →</a>' : '') +
+              (ch.id < list.length ? '<a class="btn-pill btn-pill--accent" href="#/chapter/' + (ch.id + 1) + '">' + (dark ? 'дальше →' : 'следующая глава →') + '</a>' : '') +
+              (dark && ch.final ? '<a class="btn-pill btn-pill--blood" href="#/capture">вернуть имя →</a>' : '') +
             '</div>' +
           '</div>' +
         '</div>' +
         '<div class="chapter-nav">' +
-          (ch.id > 1 ? '<a class="btn-pill btn-pill--ghost" href="#/chapter/' + (ch.id - 1) + '">← ' + window.CHAPTERS[ch.id - 2].num + '</a>' : '<span></span>') +
-          '<span class="chapter-hint">Нажимай на кадры — Пончик озвучит каждый</span>' +
-          (ch.id < window.CHAPTERS.length ? '<a class="btn-pill btn-pill--ghost" href="#/chapter/' + (ch.id + 1) + '">' + window.CHAPTERS[ch.id].num + ' →</a>' : '<span></span>') +
+          (ch.id > 1 ? '<a class="btn-pill btn-pill--ghost" href="#/chapter/' + (ch.id - 1) + '">← ' + list[ch.id - 2].num + '</a>' : '<span></span>') +
+          '<span class="chapter-hint">' + (dark ? 'Нажимай на кадры — оно озвучит каждый. Не мигай.' : 'Нажимай на кадры — Пончик озвучит каждый') + '</span>' +
+          (ch.id < list.length ? '<a class="btn-pill btn-pill--ghost" href="#/chapter/' + (ch.id + 1) + '">' + list[ch.id].num + ' →</a>' : '<span></span>') +
         '</div>' +
       '</div>';
 
@@ -192,8 +197,9 @@
       const fxEl = btn.querySelector('.panel-fx');
       // лёгкий «толчок» панели
       btn.classList.remove('is-bump'); void btn.offsetWidth; btn.classList.add('is-bump');
-      Sound.play(p.fx || 'bark', { pan: (i / Math.max(1, total - 1) - 0.5) * 0.6 });
+      Sound.play(p.fx || (dark ? 'whisper' : 'bark'), { pan: (i / Math.max(1, total - 1) - 0.5) * 0.6 });
       if (p.fx === 'musicbox') Sound.play('sparkle');
+      if (dark && (p.fx === 'whisper' || p.fx === 'sting')) Sound.play('glitch');
       burst(btn, fxEl, p.sticker || 'sticker-gav.webp');
       say(p.say);
       if (!clicked.has(i)) {
@@ -206,8 +212,8 @@
             doneEl.hidden = false;
             doneEl.classList.add('is-on');
             document.body.classList.add('is-chapter-done');
-            Sound.play('fanfare');
-            Sound.play('sparkle');
+            if (dark) { Sound.play('sting'); Sound.play('knock', { delay: 0.5 }); }
+            else { Sound.play('fanfare'); Sound.play('sparkle'); }
           }, 900);
         }
       }
